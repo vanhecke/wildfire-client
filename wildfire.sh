@@ -452,6 +452,7 @@ Usage:
 
 Commands:
     get-verdict [HASH]          Get the verdict for a file hash (sha256, md5)
+    submit-file [FILE_PATH]     Submit a file to the WildFire API
 
 Options:
      -h|--help                  Displays this help
@@ -506,6 +507,14 @@ function parse_params() {
                     script_exit 'No hash provided for get-verdict command.' 1
                 fi
                 hash="$1"
+                break
+                ;;
+            submit-file)
+                submit_file=true
+                if [[ -z "${1:-}" ]]; then
+                    script_exit 'No file path provided for submit-file command.' 1
+                fi
+                file_path="$1"
                 break
                 ;;
             *)
@@ -588,6 +597,43 @@ function fetch_verdict() {
     curl -s -F "apikey=$api_key" -F "hash=$1" "https://wildfire.paloaltonetworks.com/publicapi/get/verdict"
 }
 
+# DESC: Submit a file to the WildFire API
+# ARGS: $1 (required): The file path to submit
+# OUTS: None
+# RETS: None
+function submit_file() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'Missing required argument to submit_file()!' 2
+    fi
+
+    local file_path="$1"
+    verbose_print "Submitting file $file_path to WildFire API"
+
+    local response
+    response=$(curl -s -F "apikey=$api_key" -F "file=@$file_path" "https://wildfire.paloaltonetworks.com/publicapi/submit/file")
+
+    if [[ -n ${raw_output-} ]]; then
+        pretty_print "$response" "${fg_white}"
+        return 0
+    fi
+
+    local url filetype filename sha256 md5 size
+    url=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.url')
+    filetype=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.filetype')
+    filename=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.filename')
+    sha256=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.sha256')
+    md5=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.md5')
+    size=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.size')
+
+    pretty_print "Upload File Info" "${fg_white-}${ta_bold-}"
+    pretty_print "URL: $url" "${fg_white}"
+    pretty_print "File Type: $filetype" "${fg_white}"
+    pretty_print "File Name: $filename" "${fg_white}"
+    pretty_print "SHA256: $sha256" "${fg_white}"
+    pretty_print "MD5: $md5" "${fg_white}"
+    pretty_print "Size: $size bytes" "${fg_white}"
+}
+
 # DESC: Main control flow
 # ARGS: $@ (optional): Arguments provided to the script
 # OUTS: None
@@ -610,6 +656,10 @@ function main() {
     verbose_print "Using API key: $api_key"
     if [[ -n ${get_verdict-} ]]; then
         get_verdict "$hash"
+    fi
+
+    if [[ -n ${submit_file-} ]]; then
+        submit_file "$file_path"
     fi
 
 }
