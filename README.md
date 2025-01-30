@@ -1,4 +1,4 @@
-# wildfire.sh
+# wildfire.sh.
 
 A command-line client for the Palo Alto Networks WildFire API written in a single file bash script.
 This community project is unaffiliated with Palo Alto Networks.
