@@ -453,6 +453,7 @@ Usage:
 Commands:
     get-verdict [HASH]          Get the verdict for a file hash (sha256, md5)
     submit-file [FILE_PATH]     Submit a file to the WildFire API
+    get-sample [HASH]           Get the sample file for a given hash
 
 Options:
      -h|--help                  Displays this help
@@ -515,6 +516,14 @@ function parse_params() {
                     script_exit 'No file path provided for submit-file command.' 1
                 fi
                 file_path="$1"
+                break
+                ;;
+            get-sample)
+                get_sample=true
+                if [[ -z "${1:-}" ]]; then
+                    script_exit 'No hash provided for get-sample command.' 1
+                fi
+                hash="$1"
                 break
                 ;;
             *)
@@ -634,6 +643,25 @@ function submit_file() {
     pretty_print "Size: $size bytes" "${fg_white}"
 }
 
+# DESC: Get the sample file for a given hash
+# ARGS: $1 (required): The file hash to get the sample for
+# OUTS: None
+# RETS: None
+function get_sample() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'Missing required argument to get_sample()!' 2
+    fi
+
+    local hash="$1"
+    verbose_print "Fetching sample for hash $hash from WildFire API"
+
+    response=$(curl -s -w "%{http_code}" -JO -F "apikey=$api_key" -F "hash=$hash" "https://wildfire.paloaltonetworks.com/publicapi/get/sample")
+    http_code="${response: -3}"
+    if [[ "$http_code" -eq 403 ]]; then
+        script_exit "Error: Received HTTP 403 Forbidden. Your API key has no access to this sample." 1
+    fi
+}
+
 # DESC: Main control flow
 # ARGS: $@ (optional): Arguments provided to the script
 # OUTS: None
@@ -660,6 +688,10 @@ function main() {
 
     if [[ -n ${submit_file-} ]]; then
         submit_file "$file_path"
+    fi
+
+    if [[ -n ${get_sample-} ]]; then
+        get_sample "$hash"
     fi
 
 }

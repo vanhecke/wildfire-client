@@ -41,13 +41,31 @@ setup() {
 }
 
 @test "submit-file with raw output" {
-  run wildfire.sh --raw submit-file /path/to/testfile.pdf
+  run wildfire.sh --raw submit-file test/samples/19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368_exe
   assert_success
   assert_output --partial "<upload-file-info>"
 }
 
 @test "submit-file with parsed output" {
-  run wildfire.sh -nc submit-file /path/to/testfile.pdf
+  run wildfire.sh -nc submit-file test/samples/19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368_exe
   assert_success
   assert_output --partial "Upload Status"
+}
+
+@test "get-sample with valid hash" {
+  run wildfire.sh get-sample 19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368
+  assert_success
+  assert_output --partial "Fetching sample for hash"
+}
+
+@test "get-sample with valid hash but no access to the sample" {
+  run wildfire.sh get-sample a8c8535f49c3869518e9d62f95086e5ac36526ea61d4203aa8d2077d33ae9faa
+  assert_success
+  assert_output --partial "Received HTTP 403 Forbidden."
+}
+
+@test "get-sample with invalid hash" {
+  run wildfire.sh get-sample invalidhash
+  assert_failure
+  assert_output --partial "Missing required argument to get_sample()"
 }
