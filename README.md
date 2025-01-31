@@ -1,6 +1,6 @@
 # wildfire.sh
 
-A command-line client for the Palo Alto Networks WildFire API written in a single file bash script.
+A command-line client for the Palo Alto Networks WildFire API written in a single shell script file.
 This community project is unaffiliated with Palo Alto Networks.
 
 > A **WildFire API Key** is required for this script to run.
@@ -30,6 +30,30 @@ Dependancies:
     - curl
     - yq
 ```
+
+## Features
+
+- Formatted output & raw XML output
+- Single file with only curl and yq as a dependancy. (yq when not using --raw xml output)
+- WildFire API endpoints implemented
+  - [x] `get-verdict`
+  - [ ] `get-verdicts`
+  - [ ] `get-verdicts-changed`
+  - [x] `get-sample`
+  - [ ] `get-pcap`
+  - [ ] `get-report`
+  - [ ] `get-test-file`
+  - [ ] `get-webartifacts`
+  - [x] `submit-file`
+  - [ ] `submit-url`
+  - [ ] `submit-link`
+  - [ ] `submit-links`
+  - [ ] `submit-local-verdict-change`
+- Meta commands that provide extra logic
+  - Submit file unless `get-verdict` already returns result: `submit-file --unless-verdict [file.exe]`
+  - Get a result, if required `submit-file` and poll `get-verdict` until scan is complete: `get-verdict --submit-and-wait [file.exe]`
+- [ ] Support pcc and prismaaccessapi keys
+- [ ] Catches documented HTTP API Errors
 
 ## Installation
 
