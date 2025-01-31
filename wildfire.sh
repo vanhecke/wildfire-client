@@ -664,12 +664,12 @@ function submit_file() {
     size=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.size')
 
     pretty_print "Upload File Info" "${fg_white-}${ta_bold-}"
-    pretty_print "URL: $url" "${fg_white}"
+    pretty_print "URL:       $url" "${fg_white}"
     pretty_print "File Type: $filetype" "${fg_white}"
     pretty_print "File Name: $filename" "${fg_white}"
-    pretty_print "SHA256: $sha256" "${fg_white}"
-    pretty_print "MD5: $md5" "${fg_white}"
-    pretty_print "Size: $size bytes" "${fg_white}"
+    pretty_print "SHA256:    $sha256" "${fg_white}"
+    pretty_print "MD5:       $md5" "${fg_white}"
+    pretty_print "Size:      $size bytes" "${fg_white}"
 }
 
 # DESC: Submit a URL to the WildFire API
