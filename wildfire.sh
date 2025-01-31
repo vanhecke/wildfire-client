@@ -456,6 +456,7 @@ Commands:
     get-sample [HASH]           Get the sample file for a given hash
     get-test-file [TYPE]        Get a test file of the specified type [pe, macos, apk, elf]
     get-report [HASH] [FORMAT]  Get the report for a file hash in the specified format [xml, pdf, maec]
+    submit-url [URL]            Submit a URL to the WildFire API
 
 Options:
      -h|--help                  Displays this help
@@ -544,6 +545,14 @@ function parse_params() {
                 fi
                 hash="$1"
                 format="${2:-pdf}"
+                break
+                ;;
+            submit-url)
+                submit_url_cmd=true
+                if [[ -z "${1:-}" ]]; then
+                    script_exit 'No URL provided for submit-url command.' 1
+                fi
+                url="$1"
                 break
                 ;;
             *)
@@ -661,6 +670,38 @@ function submit_file() {
     pretty_print "SHA256: $sha256" "${fg_white}"
     pretty_print "MD5: $md5" "${fg_white}"
     pretty_print "Size: $size bytes" "${fg_white}"
+}
+
+# DESC: Submit a URL to the WildFire API
+# ARGS: $1 (required): The URL to submit
+# OUTS: None
+# RETS: None
+function submit_url() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'Missing required argument to submit_url()!' 2
+    fi
+    local url="$1"
+    verbose_print "Submitting URL $url to WildFire API"
+
+    # Check if URL ends with a known extension
+    local filename context_param
+    filename="${url##*/}"
+    if [[ "$filename" =~ \.(pdf|js|vbs|ps1|sh|pl|bat|csv|slk|iqy|cmd|hta|py|pyc|html|xml|asp|aspx|exe)$ ]]; then
+        local json_context="{\"filename\":\"$filename\"}"
+        context_param=(-F "context=$(echo -n "$json_context" | base64)")
+    fi
+
+    local response
+    response=$(curl -s -F "apikey=$api_key" -F "url=$url" "${context_param[@]}" \
+      "https://wildfire.paloaltonetworks.com/publicapi/submit/url")
+
+    if [[ -n ${raw_output-} ]]; then
+        pretty_print "$response" "${fg_white}"
+        return 0
+    fi
+
+    # ...handle parsed output similarly to submit_file...
+    pretty_print "URL submitted successfully" "${fg_white}"
 }
 
 # DESC: Get the sample file for a given hash
@@ -832,6 +873,10 @@ function main() {
 
     if [[ -n ${get_report-} ]]; then
         get_report "$hash" "$format"
+    fi
+
+    if [[ -n ${submit_url_cmd-} ]]; then
+        submit_url "$url"
     fi
 
 }

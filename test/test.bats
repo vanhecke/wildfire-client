@@ -64,6 +64,19 @@ teardown() {
   assert_output --partial "PE32 executable"
 }
 
+@test "submit-url with raw output" {
+  run wildfire.sh --raw submit-url http://www.pdf995.com/samples/pdf.pdf
+  assert_success
+  # Assuming raw output from API contains some XML snippet
+  assert_output --partial "<upload-file-info>"
+}
+
+@test "submit-url with parsed output" {
+  run wildfire.sh -nc submit-url http://www.pdf995.com/samples/pdf.pdf
+  assert_success
+  assert_output --partial "Adobe PDF document"
+}
+
 @test "get-sample with valid hash" {
   run wildfire.sh get-sample 19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368
   assert_success
