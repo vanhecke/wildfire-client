@@ -49,7 +49,7 @@ Dependancies:
   - [x] `get-test-file`
   - [ ] `get-webartifacts`
   - [x] `submit-file`
-  - [ ] `submit-url`
+  - [x] `submit-url`
   - [ ] `submit-link`
   - [ ] `submit-links`
   - [ ] `submit-local-verdict-change`
