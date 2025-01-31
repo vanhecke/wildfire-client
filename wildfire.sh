@@ -454,6 +454,7 @@ Commands:
     get-verdict [HASH]          Get the verdict for a file hash (sha256, md5)
     submit-file [FILE_PATH]     Submit a file to the WildFire API
     get-sample [HASH]           Get the sample file for a given hash
+    get-test-file [TYPE] [OUTPUT_PATH]  Get a test file of the specified type (pe, macos, apk, elf)
 
 Options:
      -h|--help                  Displays this help
@@ -524,6 +525,15 @@ function parse_params() {
                     script_exit 'No hash provided for get-sample command.' 1
                 fi
                 hash="$1"
+                break
+                ;;
+            get-test-file)
+                get_test_file=true
+                if [[ -z "${1:-}" ]]; then
+                    script_exit 'No file type provided for get-test-file command.' 1
+                fi
+                file_type="$1"
+                output_path="${2:-}"
                 break
                 ;;
             *)
@@ -655,11 +665,98 @@ function get_sample() {
     local hash="$1"
     verbose_print "Fetching sample for hash $hash from WildFire API"
 
-    response=$(curl -s -w "%{http_code}" -JO -F "apikey=$api_key" -F "hash=$hash" "https://wildfire.paloaltonetworks.com/publicapi/get/sample")
-    http_code="${response: -3}"
-    if [[ "$http_code" -eq 403 ]]; then
-        script_exit "Error: Received HTTP 403 Forbidden. Your API key has no access to this sample." 1
+    response=$(curl -s -w "%{http_code}|%{filename_effective}" -JO --clobber -F "apikey=$api_key" -F "hash=$hash" "https://wildfire.paloaltonetworks.com/publicapi/get/sample")
+    http_code="${response%%|*}"
+    filename="${response##*|}"
+    handle_http_status "$http_code"
+    pretty_print "Download successful. File saved as: $filename" "${fg_green-}"
+}
+
+# DESC: Get a test file of the specified type from the WildFire API
+# ARGS: $1 (required): The file type to get the test file for (pe, macos, apk, elf)
+#       $2 (optional): The output path to save the test file
+# OUTS: None
+# RETS: None
+function get_test_file() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'Missing required argument to get_test_file()!' 2
     fi
+
+    local file_type="$1"
+    local output_path="${2:-}"
+
+    case "$file_type" in
+        pe|macos|apk|elf)
+            verbose_print "Fetching test file for type $file_type from WildFire API"
+            ;;
+        *)
+            script_exit "Invalid file type provided: $file_type" 1
+            ;;
+    esac
+
+    local url="https://wildfire.paloaltonetworks.com/publicapi/test/$file_type"
+    
+    if [[ -n "$output_path" ]]; then
+        response=$(curl -s -w "%{http_code}|%{filename_effective}" --clobber -o "$output_path" "$url")
+    else
+        response=$(curl -s -w "%{http_code}|%{filename_effective}" --clobber -JO "$url")
+    fi
+    http_code="${response%%|*}"
+    filename="${response##*|}"
+    handle_http_status "$http_code"
+    pretty_print "Download successful. File saved as: $filename" "${fg_green-}"
+}
+
+# DESC: Handle HTTP status codes from API responses
+# ARGS: $1 (required): HTTP status code
+# OUTS: None
+# RETS: None
+function handle_http_status() {
+    local http_code="$1"
+    case "$http_code" in
+        200)
+            return 0
+            ;;
+        401)
+            script_exit "Error 401: Invalid API key. Ensure that the API key is correct." 1
+            ;;
+        403)
+            script_exit "Error 403: Permission Denied. Ensure your API key has the necessary permissions." 1
+            ;;
+        404)
+            script_exit "Error 404: Not Found. The sample or report was not found." 1
+            ;;
+        405)
+            script_exit "Error 405: Unsupported Method." 1
+            ;;
+        413)
+            script_exit "Error 413: Request Entity Too Large. Sample file size over maximum limit." 1
+            ;;
+        418)
+            script_exit "Error 418: Unsupported File Type. Sample file type is not supported." 1
+            ;;
+        419)
+            script_exit "Error 419: Max Request Reached. The maximum number of uploads per day has been exceeded." 1
+            ;;
+        420)
+            script_exit "Error 420: Insufficient Arguments. Ensure the request has the required request parameters." 1
+            ;;
+        421)
+            script_exit "Error 421: Invalid Argument. Likely invalid hash." 1
+            ;;
+        422)
+            script_exit "Error 422: Unprocessable Entities. The provided file or URL cannot be processed." 1
+            ;;
+        500)
+            script_exit "Error 500: Internal Error." 1
+            ;;
+        513)
+            script_exit "Error 513: File upload failed." 1
+            ;;
+        *)
+            script_exit "Error $http_code: Unexpected HTTP status code." 1
+            ;;
+    esac
 }
 
 # DESC: Main control flow
@@ -692,6 +789,10 @@ function main() {
 
     if [[ -n ${get_sample-} ]]; then
         get_sample "$hash"
+    fi
+
+    if [[ -n ${get_test_file-} ]]; then
+        get_test_file "$file_type" "$output_path"
     fi
 
 }

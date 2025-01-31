@@ -1,10 +1,13 @@
 setup() {
   load 'test_helper/bats-support/load'
   load 'test_helper/bats-assert/load'
+  load 'test_helper/bats-file/load'
   # get the containing directory of this file
   DIR="$( cd "$( dirname "$BATS_TEST_FILENAME" )" >/dev/null 2>&1 && pwd )"
   # add the parent directory to the PATH
   PATH="$DIR/..:$PATH"
+
+  load "env_vars.sh"
 }
 
 @test "can run our script" {
@@ -49,23 +52,44 @@ setup() {
 @test "submit-file with parsed output" {
   run wildfire.sh -nc submit-file test/samples/19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368_exe
   assert_success
-  assert_output --partial "Upload Status"
+  assert_output --partial "PE32 executable"
 }
 
 @test "get-sample with valid hash" {
   run wildfire.sh get-sample 19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368
   assert_success
-  assert_output --partial "Fetching sample for hash"
+  # assert_output --partial "Fetching sample for hash"
+  assert_file_exist "19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368.exe.000"
 }
 
 @test "get-sample with valid hash but no access to the sample" {
   run wildfire.sh get-sample a8c8535f49c3869518e9d62f95086e5ac36526ea61d4203aa8d2077d33ae9faa
-  assert_success
-  assert_output --partial "Received HTTP 403 Forbidden."
+  assert_failure
+  assert_output --partial "Error 403: Permission Denied"
 }
 
 @test "get-sample with invalid hash" {
   run wildfire.sh get-sample invalidhash
   assert_failure
-  assert_output --partial "Missing required argument to get_sample()"
+  assert_output --partial "Error 421: Invalid Argument"
+}
+
+@test "get-test-file with valid file type" {
+  run wildfire.sh get-test-file pe
+  assert_success
+  assert_file_exist "wildfire-test-pe-file.exe"
+  assert_output --partial "Download successful"
+}
+
+@test "get-test-file with valid file type and output path" {
+  run wildfire.sh get-test-file apk sample.apk
+  assert_success
+  assert_file_exist "sample.apk"
+  assert_output --partial "Download successful"
+}
+
+@test "get-test-file with invalid file type" {
+  run wildfire.sh get-test-file invalidtype
+  assert_failure
+  assert_output --partial "Invalid file type provided"
 }

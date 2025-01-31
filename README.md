@@ -17,6 +17,9 @@ Usage:
 
 Commands:
     get-verdict [HASH]          Get the verdict for a file hash (sha256, md5)
+    submit-file [FILE_PATH]     Submit a file to the WildFire API
+    get-sample [HASH]           Get the sample file for a given hash
+    get-test-file [TYPE] [OUTPUT_PATH]  Download a WildFire test file (types: pe, macos, apk, elf)
 
 Options:
      -h|--help                  Displays this help
@@ -42,7 +45,7 @@ Dependancies:
   - [x] `get-sample`
   - [ ] `get-pcap`
   - [ ] `get-report`
-  - [ ] `get-test-file`
+  - [x] `get-test-file`
   - [ ] `get-webartifacts`
   - [x] `submit-file`
   - [ ] `submit-url`
@@ -78,3 +81,4 @@ This project is licensed under the ISC License. See the [LICENSE](LICENSE) file 
 ## Contact
 
 For questions or feedback, please create a GitHub issue.
+
