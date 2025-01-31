@@ -54,8 +54,8 @@ Dependancies:
   - [ ] `submit-links`
   - [ ] `submit-local-verdict-change`
 - Meta commands that provide extra logic
-  - Submit file unless `get-verdict` already returns result: `submit-file --unless-verdict [file.exe]`
-  - Get a result, if required `submit-file` and poll `get-verdict` until scan is complete: `get-verdict --submit-and-wait [file.exe]`
+  - [ ] Submit file unless `get-verdict` already returns result: `submit-file --unless-verdict [file.exe]`
+  - [ ] Get a result, if required `submit-file` and poll `get-verdict` until scan is complete: `get-verdict --submit-and-wait [file.exe]`
 - [ ] Support pcc and prismaaccessapi keys
 - [ ] Catches documented HTTP API Errors
 
@@ -82,4 +82,3 @@ This project is licensed under the ISC License. See the [LICENSE](LICENSE) file 
 ## Contact
 
 For questions or feedback, please create a GitHub issue.
-
