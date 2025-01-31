@@ -455,6 +455,7 @@ Commands:
     submit-file [FILE_PATH]     Submit a file to the WildFire API
     get-sample [HASH]           Get the sample file for a given hash
     get-test-file [TYPE] [OUTPUT_PATH]  Get a test file of the specified type (pe, macos, apk, elf)
+    get-report [HASH] [FORMAT]  Get the report for a file hash in the specified format (xml, pdf, maec)
 
 Options:
      -h|--help                  Displays this help
@@ -534,6 +535,15 @@ function parse_params() {
                 fi
                 file_type="$1"
                 output_path="${2:-}"
+                break
+                ;;
+            get-report)
+                get_report=true
+                if [[ -z "${1:-}" ]]; then
+                    script_exit 'No hash provided for get-report command.' 1
+                fi
+                hash="$1"
+                format="${2:-pdf}"
                 break
                 ;;
             *)
@@ -707,6 +717,31 @@ function get_test_file() {
     pretty_print "Download successful. File saved as: $filename" "${fg_green-}"
 }
 
+# DESC: Get the report for a file hash
+# ARGS: $1 (required): The file hash to get the report for
+#       $2 (optional): The format of the report (xml, pdf, maec)
+# OUTS: None
+# RETS: None
+function get_report() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'Missing required argument to get_report()!' 2
+    fi
+
+    local hash="$1"
+    local format="${2:-xml}"
+    verbose_print "Fetching report for hash $hash in format $format from WildFire API"
+
+    response=$(curl -s -w "%{http_code}|%{filename_effective}" -o "$hash"."$format" --clobber -F "apikey=$api_key" -F "hash=$hash" -F "format=$format" "https://wildfire.paloaltonetworks.com/publicapi/get/report")
+    http_code="${response%%|*}"
+    filename="${response##*|}"
+    # Delete file if download failed (it will be an xml-formatted error message)
+    if [[ "$http_code" -ne 200 ]]; then
+        rm -f "$hash"."$format"
+    fi
+    handle_http_status "$http_code"
+    pretty_print "Download successful. File saved as: $filename" "${fg_green-}"
+}
+
 # DESC: Handle HTTP status codes from API responses
 # ARGS: $1 (required): HTTP status code
 # OUTS: None
@@ -793,6 +828,10 @@ function main() {
 
     if [[ -n ${get_test_file-} ]]; then
         get_test_file "$file_type" "$output_path"
+    fi
+
+    if [[ -n ${get_report-} ]]; then
+        get_report "$hash" "$format"
     fi
 
 }

@@ -20,6 +20,7 @@ Commands:
     submit-file [FILE_PATH]     Submit a file to the WildFire API
     get-sample [HASH]           Get the sample file for a given hash
     get-test-file [TYPE] [OUTPUT_PATH]  Download a WildFire test file (types: pe, macos, apk, elf)
+    get-report [HASH] [FORMAT]  Get the report for a file hash (formats: xml, pdf, maec)
 
 Options:
      -h|--help                  Displays this help
@@ -44,7 +45,7 @@ Dependancies:
   - [ ] `get-verdicts-changed`
   - [x] `get-sample`
   - [ ] `get-pcap`
-  - [ ] `get-report`
+  - [x] `get-report`
   - [x] `get-test-file`
   - [ ] `get-webartifacts`
   - [x] `submit-file`

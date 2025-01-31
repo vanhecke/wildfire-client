@@ -10,6 +10,15 @@ setup() {
   load "env_vars.sh"
 }
 
+teardown() {
+    rm -f afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc.*
+    rm -f ac1f40162a2435537171dbe29feaf3b75ce0d12c86db411259914ad75e689266.*
+    rm -f 19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368.exe.000
+    rm -f sample
+    rm -f sample.apk
+    rm -f wildfire-test-pe-file.exe
+}
+
 @test "can run our script" {
   run wildfire.sh --help
   assert_output --partial "A cli client for the Palo Alto Networks WildFire API"
@@ -92,4 +101,22 @@ setup() {
   run wildfire.sh get-test-file invalidtype
   assert_failure
   assert_output --partial "Invalid file type provided"
+}
+
+@test "get-report with xml format" {
+  run wildfire.sh get-report afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc xml
+  assert_success
+  assert_file_exist "afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc.xml"
+}
+
+@test "get-report with pdf format" {
+  run wildfire.sh get-report afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc pdf
+  assert_success
+  assert_file_exist "afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc.pdf"
+}
+
+@test "get-report with maec format" {
+  run wildfire.sh get-report ac1f40162a2435537171dbe29feaf3b75ce0d12c86db411259914ad75e689266 maec
+  assert_success
+  assert_file_exist "ac1f40162a2435537171dbe29feaf3b75ce0d12c86db411259914ad75e689266.maec"
 }
