@@ -700,8 +700,21 @@ function submit_url() {
         return 0
     fi
 
-    # ...handle parsed output similarly to submit_file...
-    pretty_print "URL submitted successfully" "${fg_white}"
+    local resp_url filetype resp_filename sha256 md5 size
+    resp_url=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.url')
+    filetype=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.filetype')
+    resp_filename=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.filename')
+    sha256=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.sha256')
+    md5=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.md5')
+    size=$(echo "$response" | yq -pxml '.wildfire.upload-file-info.size')
+
+    pretty_print "Upload File Info" "${fg_white-}${ta_bold-}"
+    pretty_print "URL:       $resp_url" "${fg_white}"
+    pretty_print "File Type: $filetype" "${fg_white}"
+    pretty_print "File Name: $resp_filename" "${fg_white}"
+    pretty_print "SHA256:    $sha256" "${fg_white}"
+    pretty_print "MD5:       $md5" "${fg_white}"
+    pretty_print "Size:      $size bytes" "${fg_white}"
 }
 
 # DESC: Get the sample file for a given hash
