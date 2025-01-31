@@ -16,11 +16,11 @@ Usage:
     ./wildfire.sh [OPTIONS] [COMMAND] [COMMAND_ARGS]
 
 Commands:
-    get-verdict [HASH]          Get the verdict for a file hash (sha256, md5)
+    get-verdict [HASH]          Get the verdict for a file hash (md5 or sha256 hexdigest)
     submit-file [FILE_PATH]     Submit a file to the WildFire API
     get-sample [HASH]           Get the sample file for a given hash
-    get-test-file [TYPE] [OUTPUT_PATH]  Download a WildFire test file (types: pe, macos, apk, elf)
-    get-report [HASH] [FORMAT]  Get the report for a file hash (formats: xml, pdf, maec)
+    get-test-file [TYPE]        Get a test file of the specified type [pe, macos, apk, elf]
+    get-report [HASH] [FORMAT]  Get the report for a file hash in the specified format [xml, pdf, maec]
 
 Options:
      -h|--help                  Displays this help
