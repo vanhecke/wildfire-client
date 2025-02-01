@@ -41,11 +41,11 @@ jobs:
         
       - name: Run BATS tests
         run: |
-          export WF_API_KEY
+          echo "export WF_API_KEY=${{ secrets.WF_API_KEY }}" > ./test/env_vars.sh
           sudo ./test/bats/bin/bats test/test.bats
         working-directory: ${{ github.workspace }}
-        env: # Or as an environment variable
-          WF_API_KEY: ${{ secrets.WF_API_KEY }}
+        # env: # Or as an environment variable
+        #   WF_API_KEY: ${{ secrets.WF_API_KEY }}
       # - name: Setup BATS
       #   uses: mig4/setup-bats@v1
       #   with:
