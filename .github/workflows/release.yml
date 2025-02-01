@@ -42,3 +42,5 @@ jobs:
       - name: Run BATS tests
         run: ./test/bats/bin/bats test/test.bats
         working-directory: ${{ github.workspace }}
+        env: # Or as an environment variable
+          WF_API_KEY: ${{ secrets.WF_API_KEY }}
