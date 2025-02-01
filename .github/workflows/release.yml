@@ -32,8 +32,8 @@ jobs:
           packages: 'curl yq shfmt shellcheck'
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
       - uses: actions/checkout@v4
-        # with:
-        #   submodules: 'true'
+        with:
+          submodules: 'true'
       
       - name: Verfiy script format
         run: shfmt -d -bn -ci -i 4 wildfire.sh
