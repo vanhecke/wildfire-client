@@ -40,7 +40,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         
       - name: Run BATS tests
-        run: sudo ./test/bats/bin/bats test/test.bats
+        run: sudo WF_API_KEY=${{ secrets.WF_API_KEY }} ./test/bats/bin/bats test/test.bats
         working-directory: ${{ github.workspace }}
         env: # Or as an environment variable
           WF_API_KEY: ${{ secrets.WF_API_KEY }}
