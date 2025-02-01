@@ -2,5 +2,6 @@
   "bashIde.shfmt.caseIndent": true,
   "bashIde.shfmt.binaryNextLine": true,
   "bashIde.globPattern": "wildfire.sh",
-  "editor.formatOnSave": true
+  "editor.formatOnSave": true,
+  "bashIde.shfmt.simplifyCode": true
 }

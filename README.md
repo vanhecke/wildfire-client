@@ -61,8 +61,16 @@ Dependancies:
 
 ## Installation
 
-- Download the wildfire.sh file.
+- Download the wildfire.sh file from `main` branch.
 - Make sure `curl` and `yq` are available and in your $PATH.
+
+### Windows (scoop)
+
+```cmd
+scoop install git yq
+curl.exe -o wildfire.sh 
+```
+
 
 ## Contributing
 
