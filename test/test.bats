@@ -7,7 +7,10 @@ setup() {
   # add the parent directory to the PATH
   PATH="$DIR/..:$PATH"
 
-  load "env_vars.sh"
+  if [ -z "$GITHUB_ACTIONS" ]; then
+    # Add your load or other commands here
+    load "env_vars.sh"
+  fi
 }
 
 teardown() {
