@@ -31,8 +31,8 @@ jobs:
       
       - name: Verfiy script format
         run: shfmt -d -bn -ci -i 4 wildfire.sh
-        working-directory: $GITHUB_WORKSPACE
+        working-directory: ${{ github.workspace }}
         
       - name: Run BATS tests
         run: /test/bats/bin/bats test/test.bats
-        working-directory: $GITHUB_WORKSPACE
+        working-directory: ${{ github.workspace }}
