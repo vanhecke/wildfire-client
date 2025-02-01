@@ -22,12 +22,18 @@ jobs:
 
     # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
-      - uses: ConorMacBride/install-package@v1
-        with:
-          brew: curl yq shfmt shellcheck
-          apt: curl yq shfmt shellcheck
+      # - uses: ConorMacBride/install-package@v1
+      #   with:
+      #     brew: curl yq shfmt shellcheck
+      #     apt: curl yq shfmt shellcheck
+      - name: Cache and Install apt (.deb) Packages
+        uses: eth-pkg/apt-deb-cache@v0.2.7
+        with:  
+          packages: 'curl yq shfmt shellcheck'
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
       - uses: actions/checkout@v4
+        with:
+          submodules: 'true'
       
       - name: Verfiy script format
         run: shfmt -d -bn -ci -i 4 wildfire.sh
