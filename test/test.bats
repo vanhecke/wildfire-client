@@ -7,7 +7,8 @@ setup() {
   # add the parent directory to the PATH
   PATH="$DIR/..:$PATH"
 
-  if [ -z "$GITHUB_ACTIONS" ]; then
+  # Load env file if not already done
+  if [ -z "$WF_API_KEY" ]; then
     # Add your load or other commands here
     load "env_vars.sh"
   fi
