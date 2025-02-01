@@ -24,8 +24,8 @@ jobs:
     steps:
       - uses: ConorMacBride/install-package@v1
         with:
-          brew: curl yq
-          apt: curl yq
+          brew: curl yq shfmt shellcheck
+          apt: curl yq shfmt shellcheck
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
       - uses: actions/checkout@v4
       
