@@ -4,20 +4,20 @@
 
 # Enable xtrace if the DEBUG environment variable is set
 if [[ ${DEBUG-} =~ ^1|yes|true$ ]]; then
-    set -o xtrace       # Trace the execution of the script (debug)
+    set -o xtrace # Trace the execution of the script (debug)
 fi
 
 # Only enable these shell behaviours if we're not being sourced
 # Approach via: https://stackoverflow.com/a/28776166/8787985
-if ! (return 0 2> /dev/null); then
+if ! (return 0 2>/dev/null); then
     # A better class of script...
-    set -o errexit      # Exit on most errors (see the manual)
-    set -o nounset      # Disallow expansion of unset variables
-    set -o pipefail     # Use last non-zero exit code in a pipeline
+    set -o errexit  # Exit on most errors (see the manual)
+    set -o nounset  # Disallow expansion of unset variables
+    set -o pipefail # Use last non-zero exit code in a pipeline
 fi
 
 # Enable errtrace or the error trap handler will not work as expected
-set -o errtrace         # Ensure the error trap handler is inherited
+set -o errtrace # Ensure the error trap handler is inherited
 
 # DESC: Handler for unexpected errors
 # ARGS: $1 (optional): Exit code (defaults to 1)
@@ -141,7 +141,7 @@ function script_init() {
 
     # Important to always set as we use it in the exit handler
     # shellcheck disable=SC2155
-    readonly ta_none="$(tput sgr0 2> /dev/null || true)"
+    readonly ta_none="$(tput sgr0 2>/dev/null || true)"
 }
 
 # DESC: Initialise colour variables
@@ -155,51 +155,51 @@ function script_init() {
 function colour_init() {
     if [[ -z ${no_colour-} ]]; then
         # Text attributes
-        readonly ta_bold="$(tput bold 2> /dev/null || true)"
+        readonly ta_bold="$(tput bold 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly ta_uscore="$(tput smul 2> /dev/null || true)"
+        readonly ta_uscore="$(tput smul 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly ta_blink="$(tput blink 2> /dev/null || true)"
+        readonly ta_blink="$(tput blink 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly ta_reverse="$(tput rev 2> /dev/null || true)"
+        readonly ta_reverse="$(tput rev 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly ta_conceal="$(tput invis 2> /dev/null || true)"
+        readonly ta_conceal="$(tput invis 2>/dev/null || true)"
         printf '%b' "$ta_none"
 
         # Foreground codes
-        readonly fg_black="$(tput setaf 0 2> /dev/null || true)"
+        readonly fg_black="$(tput setaf 0 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly fg_blue="$(tput setaf 4 2> /dev/null || true)"
+        readonly fg_blue="$(tput setaf 4 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly fg_cyan="$(tput setaf 6 2> /dev/null || true)"
+        readonly fg_cyan="$(tput setaf 6 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly fg_green="$(tput setaf 2 2> /dev/null || true)"
+        readonly fg_green="$(tput setaf 2 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly fg_magenta="$(tput setaf 5 2> /dev/null || true)"
+        readonly fg_magenta="$(tput setaf 5 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly fg_red="$(tput setaf 1 2> /dev/null || true)"
+        readonly fg_red="$(tput setaf 1 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly fg_white="$(tput setaf 7 2> /dev/null || true)"
+        readonly fg_white="$(tput setaf 7 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly fg_yellow="$(tput setaf 3 2> /dev/null || true)"
+        readonly fg_yellow="$(tput setaf 3 2>/dev/null || true)"
         printf '%b' "$ta_none"
 
         # Background codes
-        readonly bg_black="$(tput setab 0 2> /dev/null || true)"
+        readonly bg_black="$(tput setab 0 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly bg_blue="$(tput setab 4 2> /dev/null || true)"
+        readonly bg_blue="$(tput setab 4 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly bg_cyan="$(tput setab 6 2> /dev/null || true)"
+        readonly bg_cyan="$(tput setab 6 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly bg_green="$(tput setab 2 2> /dev/null || true)"
+        readonly bg_green="$(tput setab 2 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly bg_magenta="$(tput setab 5 2> /dev/null || true)"
+        readonly bg_magenta="$(tput setab 5 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly bg_red="$(tput setab 1 2> /dev/null || true)"
+        readonly bg_red="$(tput setab 1 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly bg_white="$(tput setab 7 2> /dev/null || true)"
+        readonly bg_white="$(tput setab 7 2>/dev/null || true)"
         printf '%b' "$ta_none"
-        readonly bg_yellow="$(tput setab 3 2> /dev/null || true)"
+        readonly bg_yellow="$(tput setab 3 2>/dev/null || true)"
         printf '%b' "$ta_none"
     else
         # Text attributes
@@ -240,7 +240,7 @@ function cron_init() {
         # Redirect all output to a temporary file
         script_output="$(mktemp --tmpdir "$script_name".XXXXX)"
         readonly script_output
-        exec 3>&1 4>&2 1> "$script_output" 2>&1
+        exec 3>&1 4>&2 1>"$script_output" 2>&1
     fi
 }
 
@@ -254,15 +254,15 @@ function cron_init() {
 #       If the lock was acquired it's automatically released on script exit.
 function lock_init() {
     local lock_dir
-    if [[ $1 = 'system' ]]; then
+    if [[ $1 == 'system' ]]; then
         lock_dir="/tmp/$script_name.lock"
-    elif [[ $1 = 'user' ]]; then
+    elif [[ $1 == 'user' ]]; then
         lock_dir="/tmp/$script_name.$UID.lock"
     else
         script_exit 'Missing or invalid argument to lock_init()!' 2
     fi
 
-    if mkdir "$lock_dir" 2> /dev/null; then
+    if mkdir "$lock_dir" 2>/dev/null; then
         readonly script_lock="$lock_dir"
         verbose_print "Acquired script lock: $script_lock"
     else
@@ -353,7 +353,7 @@ function check_binary() {
         script_exit 'Missing required argument to check_binary()!' 2
     fi
 
-    if ! command -v "$1" > /dev/null 2>&1; then
+    if ! command -v "$1" >/dev/null 2>&1; then
         if [[ -n ${2-} ]]; then
             script_exit "Missing dependency: Couldn't locate $1." 1
         else
@@ -430,7 +430,7 @@ function run_as_root() {
 # RETS: None
 function check_api_key() {
     if [[ ! -v api_key ]]; then
-        if [[ -n "${WF_API_KEY:-}" ]]; then
+        if [[ -n ${WF_API_KEY:-} ]]; then
             api_key="$WF_API_KEY"
         else
             script_exit 'WF API key is not set. Please provide it via the -k parameter or the WF_API_KEY environment variable.' 1
@@ -443,7 +443,7 @@ function check_api_key() {
 # OUTS: None
 # RETS: None
 function script_usage() {
-    cat << EOF
+    cat <<EOF
 
 wildfire.sh - A cli client for the Palo Alto Networks WildFire API
 
@@ -505,9 +505,9 @@ function parse_params() {
                 raw_output=true
                 ;;
             # Commands
-            get-verdict) 
+            get-verdict)
                 get_verdict=true
-                if [[ -z "${1:-}" ]]; then
+                if [[ -z ${1:-} ]]; then
                     script_exit 'No hash provided for get-verdict command.' 1
                 fi
                 hash="$1"
@@ -515,7 +515,7 @@ function parse_params() {
                 ;;
             submit-file)
                 submit_file=true
-                if [[ -z "${1:-}" ]]; then
+                if [[ -z ${1:-} ]]; then
                     script_exit 'No file path provided for submit-file command.' 1
                 fi
                 file_path="$1"
@@ -523,7 +523,7 @@ function parse_params() {
                 ;;
             get-sample)
                 get_sample=true
-                if [[ -z "${1:-}" ]]; then
+                if [[ -z ${1:-} ]]; then
                     script_exit 'No hash provided for get-sample command.' 1
                 fi
                 hash="$1"
@@ -531,7 +531,7 @@ function parse_params() {
                 ;;
             get-test-file)
                 get_test_file=true
-                if [[ -z "${1:-}" ]]; then
+                if [[ -z ${1:-} ]]; then
                     script_exit 'No file type provided for get-test-file command.' 1
                 fi
                 file_type="$1"
@@ -540,7 +540,7 @@ function parse_params() {
                 ;;
             get-report)
                 get_report=true
-                if [[ -z "${1:-}" ]]; then
+                if [[ -z ${1:-} ]]; then
                     script_exit 'No hash provided for get-report command.' 1
                 fi
                 hash="$1"
@@ -549,7 +549,7 @@ function parse_params() {
                 ;;
             submit-url)
                 submit_url_cmd=true
-                if [[ -z "${1:-}" ]]; then
+                if [[ -z ${1:-} ]]; then
                     script_exit 'No URL provided for submit-url command.' 1
                 fi
                 url="$1"
@@ -570,13 +570,13 @@ function get_verdict() {
     if [[ $# -lt 1 ]]; then
         script_exit 'Missing required argument to get_verdict()!' 2
     fi
-    
+
     verbose_print "Performing get-verdict for $hash"
 
     local verdict
     local verdict_code
     verdict=$(fetch_verdict "$1")
-    
+
     if [[ -n ${raw_output-} ]]; then
         pretty_print "$verdict" "${fg_white}"
         return 0
@@ -686,14 +686,14 @@ function submit_url() {
     # Check if URL ends with a known extension
     local filename context_param
     filename="${url##*/}"
-    if [[ "$filename" =~ \.(pdf|js|vbs|ps1|sh|pl|bat|csv|slk|iqy|cmd|hta|py|pyc|html|xml|asp|aspx|exe)$ ]]; then
+    if [[ $filename =~ \.(pdf|js|vbs|ps1|sh|pl|bat|csv|slk|iqy|cmd|hta|py|pyc|html|xml|asp|aspx|exe)$ ]]; then
         local json_context="{\"filename\":\"$filename\"}"
         context_param=(-F "context=$(echo -n "$json_context" | base64)")
     fi
 
     local response
     response=$(curl -s -F "apikey=$api_key" -F "url=$url" "${context_param[@]}" \
-      "https://wildfire.paloaltonetworks.com/publicapi/submit/url")
+        "https://wildfire.paloaltonetworks.com/publicapi/submit/url")
 
     if [[ -n ${raw_output-} ]]; then
         pretty_print "$response" "${fg_white}"
@@ -750,7 +750,7 @@ function get_test_file() {
     local output_path="${2:-}"
 
     case "$file_type" in
-        pe|macos|apk|elf)
+        pe | macos | apk | elf)
             verbose_print "Fetching test file for type $file_type from WildFire API"
             ;;
         *)
@@ -759,8 +759,8 @@ function get_test_file() {
     esac
 
     local url="https://wildfire.paloaltonetworks.com/publicapi/test/$file_type"
-    
-    if [[ -n "$output_path" ]]; then
+
+    if [[ -n $output_path ]]; then
         response=$(curl -s -w "%{http_code}|%{filename_effective}" --clobber -o "$output_path" "$url")
     else
         response=$(curl -s -w "%{http_code}|%{filename_effective}" --clobber -JO "$url")
@@ -789,7 +789,7 @@ function get_report() {
     http_code="${response%%|*}"
     filename="${response##*|}"
     # Delete file if download failed (it will be an xml-formatted error message)
-    if [[ "$http_code" -ne 200 ]]; then
+    if [[ $http_code -ne 200 ]]; then
         rm -f "$hash"."$format"
     fi
     handle_http_status "$http_code"
@@ -896,6 +896,6 @@ function main() {
 
 # Invoke main with args if not sourced
 # Approach via: https://stackoverflow.com/a/28776166/8787985
-if ! (return 0 2> /dev/null); then
+if ! (return 0 2>/dev/null); then
     main "$@"
 fi
