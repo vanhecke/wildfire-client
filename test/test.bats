@@ -8,7 +8,7 @@ setup() {
   PATH="$DIR/..:$PATH"
 
   # Load env file if not already done
-  if [ -z "$WF_API_KEY" ]; then
+  if [ -z "${WF_API_KEY+x}" ]; then
     # Add your load or other commands here
     load "env_vars.sh"
   fi
