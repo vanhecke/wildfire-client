@@ -34,5 +34,5 @@ jobs:
         working-directory: ${{ github.workspace }}
         
       - name: Run BATS tests
-        run: /test/bats/bin/bats test/test.bats
+        run: ./test/bats/bin/bats test/test.bats
         working-directory: ${{ github.workspace }}
