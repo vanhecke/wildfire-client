@@ -39,15 +39,15 @@ jobs:
         run: shfmt -d -bn -ci -i 4 wildfire.sh
         working-directory: ${{ github.workspace }}
         
-      # - name: Run BATS tests
-      #   run: ./test/bats/bin/bats test/test.bats
-      #   working-directory: ${{ github.workspace }}
-      #   env: # Or as an environment variable
-      #     WF_API_KEY: ${{ secrets.WF_API_KEY }}
-      - name: Setup BATS
-        uses: mig4/setup-bats@v1
-        with:
-          bats-version: 1.2.1
+      - name: Run BATS tests
+        run: sudo ./test/bats/bin/bats test/test.bats
+        working-directory: ${{ github.workspace }}
+        env: # Or as an environment variable
+          WF_API_KEY: ${{ secrets.WF_API_KEY }}
+      # - name: Setup BATS
+      #   uses: mig4/setup-bats@v1
+      #   with:
+      #     bats-version: 1.2.1
           
-      - name: Test
-        run: bats -r test/test.bats
+      # - name: Test
+      #   run: bats -r test/test.bats
