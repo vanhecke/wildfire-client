@@ -29,7 +29,11 @@ jobs:
       - name: Cache and Install apt (.deb) Packages
         uses: eth-pkg/apt-deb-cache@v0.2.7
         with:  
-          packages: 'curl yq shfmt shellcheck'
+          packages: 'curl shfmt shellcheck'
+      
+      - name: install yq
+        run: wget https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -O /usr/bin/yq && chmod +x /usr/bin/yq
+        
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
       - uses: actions/checkout@v4
         with:
