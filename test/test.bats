@@ -56,18 +56,6 @@ teardown() {
   assert_output --partial "Malware"
 }
 
-@test "submit-file with raw output" {
-  run wildfire.sh --raw submit-file test/samples/19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368_exe
-  assert_success
-  assert_output --partial "<upload-file-info>"
-}
-
-@test "submit-file with parsed output" {
-  run wildfire.sh -nc submit-file test/samples/19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368_exe
-  assert_success
-  assert_output --partial "PE32 executable"
-}
-
 @test "submit-url with raw output" {
   run wildfire.sh --raw submit-url http://www.pdf995.com/samples/pdf.pdf
   assert_success
@@ -136,4 +124,16 @@ teardown() {
   run wildfire.sh get-report ac1f40162a2435537171dbe29feaf3b75ce0d12c86db411259914ad75e689266 maec
   assert_success
   assert_file_exist "ac1f40162a2435537171dbe29feaf3b75ce0d12c86db411259914ad75e689266.maec"
+}
+
+@test "submit-file with raw output" {
+  run wildfire.sh --raw submit-file wildfire-test-pe-file.exe
+  assert_success
+  assert_output --partial "<upload-file-info>"
+}
+
+@test "submit-file with parsed output" {
+  run wildfire.sh -nc submit-file wildfire-test-pe-file.exe
+  assert_success
+  assert_output --partial "PE32 executable"
 }
