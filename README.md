@@ -42,6 +42,7 @@ Commands:
 
 Options:
      -h|--help                  Displays this help
+     -V|--version               Displays the version
      -v|--verbose               Displays verbose output
     -nc|--no-colour             Disables colour output
     -cr|--cron                  Run silently unless we encounter an error
@@ -172,8 +173,21 @@ Both commands hash the file locally with `sha256sum`, `shasum` or `openssl`, and
 
 ## Installation
 
-- Download the wildfire.sh file from `main` branch.
-- Make sure `curl` is available in your $PATH.
+Each [release](https://github.com/vanhecke/wildfire-client/releases) has `wildfire.sh` as its only asset. The script needs bash 3.2 or later and `curl` in your `PATH`.
+
+```sh
+curl -fsSLO https://github.com/vanhecke/wildfire-client/releases/latest/download/wildfire.sh
+chmod +x wildfire.sh
+./wildfire.sh --version
+```
+
+To pin a version, replace `latest/download` in the URL with `download/v1.0.0`.
+
+The same file is in the GitHub container registry as an OCI artifact, for tools that pull from a registry:
+
+```sh
+oras pull ghcr.io/vanhecke/wildfire-client:1.0.0
+```
 
 ### Windows (scoop)
 
@@ -181,7 +195,7 @@ Git for Windows provides bash and curl.
 
 ```cmd
 scoop install git
-curl.exe -o wildfire.sh https://raw.githubusercontent.com/vanhecke/wildfire-client/main/wildfire.sh
+curl.exe -fsSLO https://github.com/vanhecke/wildfire-client/releases/latest/download/wildfire.sh
 ```
 
 ## Contributing
@@ -215,6 +229,19 @@ The slow tests submit new samples and wait for WildFire to analyse them, which t
 ```sh
 WF_SLOW_TESTS=1 ./test/bats/bin/bats --filter-tags slow test/test.bats
 ```
+
+### Releasing
+
+1. Set `script_version` in `wildfire.sh` to the new version, and add a section for it at the top of `CHANGELOG.md`. An offline test fails until both match.
+2. Merge the change to `main`.
+3. Tag the merge commit and push the tag:
+
+   ```sh
+   git tag -a v1.1.0 -m 'wildfire.sh 1.1.0'
+   git push origin v1.1.0
+   ```
+
+The release workflow checks that the tag matches `script_version`, and runs shellcheck, shfmt and the offline tests. It then pushes `wildfire.sh` to `ghcr.io/vanhecke/wildfire-client` under the version and `latest`, and creates the GitHub release with the version's CHANGELOG section as its notes and `wildfire.sh` as its asset.
 
 ## License
 
