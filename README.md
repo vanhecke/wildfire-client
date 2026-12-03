@@ -13,32 +13,39 @@ $ ./wildfire.sh --help
 wildfire.sh - A cli client for the Palo Alto Networks WildFire API
 
 Usage:
-    ./wildfire.sh [OPTIONS] [COMMAND] [COMMAND_ARGS]
+    ./wildfire.sh [OPTIONS] COMMAND [COMMAND_ARGS]
 
 Commands:
-    get-verdict [HASH]          Get the verdict for a file hash (md5 or sha256 hexdigest)
-    submit-file [FILE_PATH]     Submit a file to the WildFire API
-    get-sample [HASH]           Get the sample file for a given hash
-    get-test-file [TYPE]        Get a test file of the specified type [pe, macos, apk, elf]
-    get-report [HASH] [FORMAT]  Get the report for a file hash in the specified format [xml, pdf, maec]
+    get-verdict HASH            Get the verdict for a file hash (md5 or sha256 hexdigest)
+    submit-file FILE_PATH       Submit a file to the WildFire API
+    get-sample HASH             Download the sample file for a hash
+    get-test-file TYPE [PATH]   Download a test file of type pe, macos, apk or elf
+    get-report HASH [FORMAT]    Download the report for a hash as xml, pdf (default) or maec
+    submit-url URL              Submit a URL to the WildFire API
 
 Options:
      -h|--help                  Displays this help
      -v|--verbose               Displays verbose output
     -nc|--no-colour             Disables colour output
     -cr|--cron                  Run silently unless we encounter an error
-    -k |--api-key [KEY]         The WildFire API key. Alternative: WF_API_KEY environment variable.
+    -k |--api-key KEY           The WildFire API key. Alternative: WF_API_KEY environment variable.
     -r |--raw                   Provide raw XML output from API.
 
-Dependancies:
+Exit status of get-verdict:
+    0  Benign
+    1  Error (invalid hash, API or network failure)
+    3  Malware, grayware, phishing or C2
+    4  No verdict yet (pending, unknown, analysis error)
+
+Dependencies:
+    - bash 3.2+
     - curl
-    - yq
 ```
 
 ## Features
 
 - Formatted output & raw XML output
-- Single file with only curl and yq as a dependancy. (yq when not using --raw xml output)
+- Single file that needs only bash 3.2+ and curl, so it runs on stock macOS, Linux and Git Bash on Windows
 - WildFire API endpoints implemented
   - [x] `get-verdict`
   - [ ] `get-verdicts`
@@ -57,24 +64,33 @@ Dependancies:
   - [ ] Submit file unless `get-verdict` already returns result: `submit-file --unless-verdict [file.exe]`
   - [ ] Get a result, if required `submit-file` and poll `get-verdict` until scan is complete: `get-verdict --submit-and-wait [file.exe]`
 - [ ] Support pcc and prismaaccessapi keys
-- [ ] Catches documented HTTP API Errors
+- [x] Catches documented HTTP API Errors
 
 ## Installation
 
 - Download the wildfire.sh file from `main` branch.
-- Make sure `curl` and `yq` are available and in your $PATH.
+- Make sure `curl` is available in your $PATH.
 
 ### Windows (scoop)
 
-```cmd
-scoop install git yq
-curl.exe -o wildfire.sh 
-```
+Git for Windows provides bash and curl.
 
+```cmd
+scoop install git
+curl.exe -o wildfire.sh https://raw.githubusercontent.com/vanhecke/wildfire-client/main/wildfire.sh
+```
 
 ## Contributing
 
 Contributions are welcome! Please open an issue or submit a pull request.
+
+The tests call the live WildFire API. They read the key from `WF_API_KEY` or from a `.env` file in the repository root:
+
+```sh
+git submodule update --init
+echo 'WF_API_KEY=your-key' > .env
+./test/bats/bin/bats test/test.bats
+```
 
 ## License
 
