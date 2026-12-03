@@ -24,6 +24,11 @@ fi
 set -o errtrace # Ensure the error trap handler is inherited
 
 readonly api_url='https://wildfire.paloaltonetworks.com/publicapi'
+readonly auth_url='https://auth.apps.paloaltonetworks.com/am/oauth2/access_token'
+
+# Seconds before it expires that an access token from the service account gets
+# replaced. Covers clock differences with the server and slow requests.
+readonly token_margin=60
 
 # DESC: Handler for unexpected errors
 # ARGS: $1 (optional): Exit code (defaults to 1)
@@ -184,9 +189,11 @@ function pretty_print() {
 # ARGS: $@ (required): Passed through to pretty_print() function
 # OUTS: None
 # RETS: None
+# NOTE: Prints to stderr, so stdout holds only the command's output, such as
+#       the XML from --raw or the token from get-token.
 function verbose_print() {
     if [[ -n ${verbose-} ]]; then
-        pretty_print "$@"
+        pretty_print "$@" >&2
     fi
 }
 
@@ -201,16 +208,170 @@ function check_binary() {
     verbose_print "Found dependency: $1"
 }
 
-# DESC: Take the API key from -k, or else the WF_API_KEY environment variable
+# DESC: Check whether a service account is set for token authentication
 # ARGS: None
-# OUTS: $api_key: The API key
-# RETS: None
-function check_api_key() {
-    api_key="${api_key:-${WF_API_KEY:-}}"
-    if [[ -z $api_key ]]; then
-        script_exit 'WF API key is not set. Please provide it via the -k parameter or the WF_API_KEY environment variable.' 1
+# OUTS: None
+# RETS: 0 if WF_CLIENT_ID and WF_CLIENT_SECRET are both set, 1 if neither is.
+#       Exits with an error message if only one of them is set.
+function has_client_credentials() {
+    if [[ -n ${WF_CLIENT_ID-} && -n ${WF_CLIENT_SECRET-} ]]; then
+        return 0
     fi
-    verbose_print "Using API key ending in: ${api_key: -4}"
+    if [[ -n ${WF_CLIENT_ID-} || -n ${WF_CLIENT_SECRET-} ]]; then
+        script_exit 'Set both WF_CLIENT_ID and WF_CLIENT_SECRET, or neither.' 1
+    fi
+    return 1
+}
+
+# DESC: Find the TSG-ID that scopes access tokens to a tenant
+# ARGS: None
+# OUTS: $tsg_id: WF_TSG_ID, or else the number in a service account client ID
+#       of the form name@<tsg_id>.iam.panserviceaccount.com
+# RETS: None. Exits with an error message if neither gives a TSG-ID.
+function resolve_tsg_id() {
+    local pattern='@([0-9]+)\.iam\.panserviceaccount\.com$'
+    tsg_id="${WF_TSG_ID-}"
+    if [[ -z $tsg_id && $WF_CLIENT_ID =~ $pattern ]]; then
+        tsg_id="${BASH_REMATCH[1]}"
+    fi
+    if [[ -z $tsg_id ]]; then
+        script_exit 'Set WF_TSG_ID. The TSG-ID could not be read from WF_CLIENT_ID.' 1
+    fi
+}
+
+# DESC: Pick the credentials for API requests. The first one set wins:
+#       1. -k KEY
+#       2. WF_ACCESS_TOKEN
+#       3. WF_CLIENT_ID and WF_CLIENT_SECRET, exchanged for an access token on
+#          the first request
+#       4. WF_API_KEY
+# ARGS: None
+# OUTS: $auth_mode: key or token
+#       $api_key: The API key, in key mode
+#       $token_source: env or client, in token mode
+#       $access_token: The token from WF_ACCESS_TOKEN
+#       $tsg_id: See resolve_tsg_id()
+# RETS: None. Exits with an error message if no credentials are set.
+function select_auth() {
+    if [[ -n ${api_key-} ]]; then
+        auth_mode=key
+        verbose_print "Using the API key from -k ending in: ${api_key: -4}"
+    elif [[ -n ${WF_ACCESS_TOKEN-} ]]; then
+        auth_mode=token token_source=env access_token="$WF_ACCESS_TOKEN"
+        verbose_print 'Using the access token from WF_ACCESS_TOKEN'
+    elif has_client_credentials; then
+        auth_mode=token token_source=client
+        resolve_tsg_id
+        verbose_print "Using service account $WF_CLIENT_ID"
+    elif [[ -n ${WF_API_KEY-} ]]; then
+        auth_mode=key api_key="$WF_API_KEY"
+        verbose_print "Using the API key from WF_API_KEY ending in: ${api_key: -4}"
+    else
+        script_exit 'No credentials set. Set WF_CLIENT_ID and WF_CLIENT_SECRET for token authentication, or pass an API key with -k or WF_API_KEY.' 1
+    fi
+}
+
+# DESC: Escape a value for a double-quoted string in a curl config file
+# ARGS: $1 (required): The value
+# OUTS: The escaped value on stdout
+# RETS: None
+function curl_config_escape() {
+    local value="$1"
+    value=${value//"\\"/"\\\\"}
+    value=${value//'"'/'\"'}
+    printf '%s' "$value"
+}
+
+# DESC: Exchange the service account in WF_CLIENT_ID and WF_CLIENT_SECRET for
+#       an access token
+# ARGS: None
+# OUTS: $access_token: The Bearer token
+#       $token_expires: The value of $SECONDS at which to replace the token
+# RETS: None. Exits with an error message unless the authentication service
+#       returns a token.
+# NOTE: curl reads the credentials from stdin, which keeps them out of the
+#       process list. Call this in the current shell, not in $(...), or the
+#       token is lost when the subshell exits.
+function fetch_token() {
+    local output http_code body started=$SECONDS expires_in=900
+    local token_pattern='"access_token"[[:space:]]*:[[:space:]]*"([^"]+)"'
+    local expires_pattern='"expires_in"[[:space:]]*:[[:space:]]*([0-9]+)'
+    local error_pattern='"error_description"[[:space:]]*:[[:space:]]*"([^"]*)"'
+
+    verbose_print "Requesting an access token for TSG-ID $tsg_id"
+    output="$(printf 'user = "%s:%s"\n' "$(curl_config_escape "$WF_CLIENT_ID")" \
+        "$(curl_config_escape "$WF_CLIENT_SECRET")" \
+        | curl -sS -K - -w '\n%{http_code}' \
+            --data-urlencode 'grant_type=client_credentials' \
+            --data-urlencode "scope=tsg_id:$tsg_id" \
+            "$auth_url")"
+    http_code="${output##*$'\n'}"
+    body="${output%$'\n'*}"
+
+    if [[ $http_code != 200 ]]; then
+        if [[ $body =~ $error_pattern ]]; then
+            body="${BASH_REMATCH[1]}"
+        fi
+        script_exit "Error $http_code from the authentication service: $body" 1
+    fi
+    if [[ ! $body =~ $token_pattern ]]; then
+        script_exit 'The authentication service returned no access token.' 1
+    fi
+    access_token="${BASH_REMATCH[1]}"
+    if [[ $body =~ $expires_pattern ]]; then
+        expires_in="${BASH_REMATCH[1]}"
+    fi
+    token_expires=$((started + expires_in - token_margin))
+    verbose_print "Got an access token valid for $expires_in seconds"
+}
+
+# DESC: Before a request, get a new token from the service account if there
+#       is none yet or the current one is about to expire
+# ARGS: None
+# OUTS: See fetch_token()
+# RETS: None
+# NOTE: A token from WF_ACCESS_TOKEN has no known expiry. It is only replaced
+#       after the API rejects it, see prepare_token_retry().
+function ensure_token() {
+    if [[ ${token_source-} != client ]]; then
+        return 0
+    fi
+    if [[ -z ${access_token-} ]] || ((SECONDS >= token_expires)); then
+        fetch_token
+    fi
+}
+
+# DESC: After the API answered 401 to an access token, set up a retry with a
+#       new token from the service account
+# ARGS: None
+# OUTS: $token_source, $access_token: Reset so that ensure_token() fetches a
+#       new token
+# RETS: 0 if a retry can use a new token, 1 if there is no service account to
+#       get one from
+function prepare_token_retry() {
+    if [[ ${auth_mode-} != token ]] || ! has_client_credentials; then
+        return 1
+    fi
+    verbose_print 'The API rejected the access token. Retrying with a new one.'
+    resolve_tsg_id
+    token_source=client
+    access_token=''
+}
+
+# DESC: Print the curl config lines that authenticate a request
+# ARGS: None
+# OUTS: The config lines on stdout. None for commands that need no
+#       credentials, such as get-test-file.
+# RETS: None
+function auth_config() {
+    case ${auth_mode-} in
+        key)
+            printf 'form-string = "apikey=%s"\n' "$(curl_config_escape "$api_key")"
+            ;;
+        token)
+            printf 'header = "Authorization: Bearer %s"\n' "$(curl_config_escape "$access_token")"
+            ;;
+    esac
 }
 
 # DESC: Usage help
@@ -232,6 +393,7 @@ Commands:
     get-test-file TYPE [PATH]   Download a test file of type pe, macos, apk or elf
     get-report HASH [FORMAT]    Download the report for a hash as xml, pdf (default) or maec
     submit-url URL              Submit a URL to the WildFire API
+    get-token                   Print an access token from the service account
 
 Options:
      -h|--help                  Displays this help
@@ -240,6 +402,17 @@ Options:
     -cr|--cron                  Run silently unless we encounter an error
     -k |--api-key KEY           The WildFire API key. Alternative: WF_API_KEY environment variable.
     -r |--raw                   Provide raw XML output from API.
+
+Authentication, the first one set is used:
+    -k KEY                      API key (legacy)
+    WF_ACCESS_TOKEN             Access token, for example from get-token. Lasts 15 minutes.
+    WF_CLIENT_ID                Service account from Strata Cloud Manager, exchanged for an
+    WF_CLIENT_SECRET            access token. Set WF_TSG_ID if the client ID does not
+                                contain the tenant's TSG-ID.
+    WF_API_KEY                  API key (legacy)
+
+    To use one access token for several runs:
+        export WF_ACCESS_TOKEN="\$(./$script_name get-token)"
 
 Exit status of get-verdict:
     0  Benign
@@ -325,32 +498,48 @@ function xml_value() {
 #       $@ (optional): Extra curl arguments, usually form fields
 # OUTS: $api_response: The response body
 # RETS: None. Exits with an error message unless the API returns HTTP 200.
+# NOTE: Credentials come from auth_config() on stdin. If the API rejects an
+#       access token, the request is retried once with a new one.
 function api_call() {
-    local endpoint="$1" output
+    local endpoint="$1" output http_code attempt
     shift
-    output="$(curl -sS -w '\n%{http_code}' --form-string "apikey=$api_key" "$@" "$api_url/$endpoint")"
+    for attempt in 1 2; do
+        ensure_token
+        output="$(auth_config | curl -sS -K - -w '\n%{http_code}' "$@" "$api_url/$endpoint")"
+        http_code="${output##*$'\n'}"
+        if [[ $http_code != 401 || $attempt == 2 ]] || ! prepare_token_retry; then
+            break
+        fi
+    done
     api_response="${output%$'\n'*}"
     api_response="${api_response%$'\n'}"
-    handle_http_status "${output##*$'\n'}"
+    handle_http_status "$http_code"
 }
 
 # DESC: Download a file from a WildFire API endpoint
 # ARGS: $1 (required): Endpoint path below $api_url, e.g. get/sample
 #       $@ (required): curl arguments: an output option (-o PATH, or -OJ for
-#                      the server's file name) and any form fields. The API
-#                      key is not added because test files are public.
+#                      the server's file name) and any form fields
 # OUTS: None
 # RETS: None. Exits with an error message unless the API returns HTTP 200.
+# NOTE: Credentials and retries work as in api_call(). get-test-file sets no
+#       credentials, so test file requests go out without any.
 function api_download() {
-    local endpoint="$1" output http_code filename
+    local endpoint="$1" output http_code filename attempt
     shift
-    output="$(curl -sS -w '%{http_code}|%{filename_effective}' "$@" "$api_url/$endpoint")"
-    http_code="${output%%|*}"
-    filename="${output#*|}"
-    # On failure the file holds the API's error message, not the download
-    if [[ $http_code != 200 && -f $filename ]]; then
-        rm -f "$filename"
-    fi
+    for attempt in 1 2; do
+        ensure_token
+        output="$(auth_config | curl -sS -K - -w '%{http_code}|%{filename_effective}' "$@" "$api_url/$endpoint")"
+        http_code="${output%%|*}"
+        filename="${output#*|}"
+        # On failure the file holds the API's error message, not the download
+        if [[ $http_code != 200 && -f $filename ]]; then
+            rm -f "$filename"
+        fi
+        if [[ $http_code != 401 || $attempt == 2 ]] || ! prepare_token_retry; then
+            break
+        fi
+    done
     handle_http_status "$http_code"
     pretty_print "Download successful. File saved as: $filename"
 }
@@ -366,10 +555,15 @@ function handle_http_status() {
             return 0
             ;;
         401)
+            if [[ ${token_source-} == env ]]; then
+                script_exit 'Error 401: The API rejected WF_ACCESS_TOKEN. Access tokens expire after 15 minutes. Get a new one with get-token.' 1
+            elif [[ ${auth_mode-} == token ]]; then
+                script_exit 'Error 401: The API rejected the access token from the service account. Check its WildFire API token in Strata Cloud Manager.' 1
+            fi
             script_exit "Error 401: Invalid API key. Ensure that the API key is correct." 1
             ;;
         403)
-            script_exit "Error 403: Permission Denied. Ensure your API key has the necessary permissions." 1
+            script_exit "Error 403: Permission Denied. Ensure your credentials have the necessary permissions." 1
             ;;
         404)
             script_exit "Error 404: Not Found. The sample or report was not found." 1
@@ -517,7 +711,7 @@ function get_sample() {
     fi
 
     verbose_print "Fetching sample for hash $1 from WildFire API"
-    api_download get/sample -OJ --form-string "apikey=$api_key" --form-string "hash=$1"
+    api_download get/sample -OJ --form-string "hash=$1"
 }
 
 # DESC: Get a test file of the specified type from the WildFire API
@@ -554,8 +748,21 @@ function get_report() {
 
     local format="${2:-pdf}"
     verbose_print "Fetching report for hash $1 in format $format from WildFire API"
-    api_download get/report -o "$1.$format" --form-string "apikey=$api_key" \
-        --form-string "hash=$1" --form-string "format=$format"
+    api_download get/report -o "$1.$format" --form-string "hash=$1" \
+        --form-string "format=$format"
+}
+
+# DESC: Print an access token from the service account, for WF_ACCESS_TOKEN
+# ARGS: None
+# OUTS: The token on stdout
+# RETS: None
+function get_token() {
+    if ! has_client_credentials; then
+        script_exit 'get-token needs WF_CLIENT_ID and WF_CLIENT_SECRET.' 1
+    fi
+    resolve_tsg_id
+    fetch_token
+    printf '%s\n' "$access_token"
 }
 
 # DESC: Main control flow
@@ -581,9 +788,9 @@ function main() {
     shift
 
     case $command in
-        get-test-file) ;;
+        get-test-file | get-token) ;;
         get-verdict | submit-file | submit-url | get-sample | get-report)
-            check_api_key
+            select_auth
             ;;
         *)
             script_exit "Invalid command was provided: $command" 1

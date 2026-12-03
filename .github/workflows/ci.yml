@@ -31,11 +31,15 @@ jobs:
       - name: Verify script format
         run: shfmt -d -bn -ci -i 4 wildfire.sh
 
-      # The tests call the live WildFire API with WF_API_KEY. GitHub gives no
-      # secrets to pull requests from forks, so skip the tests there instead of
-      # failing. They run on main after merge.
+      # The tests call the live WildFire API with WF_API_KEY, and with the
+      # service account in WF_CLIENT_ID and WF_CLIENT_SECRET when those secrets
+      # exist. Tests that need a service account skip without one. GitHub gives
+      # no secrets to pull requests from forks, so skip the tests there instead
+      # of failing. They run on main after merge.
       - name: Run BATS tests
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: ./test/bats/bin/bats test/test.bats
         env:
           WF_API_KEY: ${{ secrets.WF_API_KEY }}
+          WF_CLIENT_ID: ${{ secrets.WF_CLIENT_ID }}
+          WF_CLIENT_SECRET: ${{ secrets.WF_CLIENT_SECRET }}
