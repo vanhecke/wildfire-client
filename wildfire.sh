@@ -51,12 +51,22 @@ fi
 # Enable errtrace or the error trap handler will not work as expected
 set -o errtrace # Ensure the error trap handler is inherited
 
-readonly api_url='https://wildfire.paloaltonetworks.com/publicapi'
+readonly global_api_url='https://wildfire.paloaltonetworks.com/publicapi'
 readonly auth_url='https://auth.apps.paloaltonetworks.com/am/oauth2/access_token'
+
+# Regional clouds, each at https://<region>.wildfire.paloaltonetworks.com
+readonly regions='eu jp sg uk ca au de in ch pl id tw fr qatar kr za il sa it es br'
 
 # Seconds before it expires that an access token from the service account gets
 # replaced. Covers clock differences with the server and slow requests.
 readonly token_margin=60
+
+# Polling for get-verdict --submit-and-wait, in seconds. The docs advise waiting
+# at least 5 minutes after a submission, and say dynamic analysis can take up to
+# 15 minutes. Checks come every wait_fast seconds until wait_fast_until seconds
+# after the submission, then every wait_slow seconds, to spare the query quota.
+readonly wait_first=300 wait_fast=60 wait_fast_until=900 wait_slow=300
+readonly wait_timeout=3600
 
 # DESC: Handler for unexpected errors
 # ARGS: $1 (optional): Exit code (defaults to 1)
@@ -116,6 +126,11 @@ function script_trap_exit() {
         rm "$script_output"
     fi
 
+    # Remove the links file that submit-links wrote with a panlnk header
+    if [[ -n ${temp_file-} && -f $temp_file ]]; then
+        rm -f "$temp_file"
+    fi
+
     # Restore terminal colours
     printf '%b' "${ta_none-}"
 }
@@ -129,7 +144,7 @@ function script_trap_exit() {
 #       0: Normal exit
 #       1: Abnormal exit due to external error
 #       2: Abnormal exit due to script error
-#       get_verdict() also exits 3 or 4, see script_usage().
+#       Commands that report verdicts also exit 3 or 4, see script_usage().
 #       Messages for a non-zero exit code go to stderr.
 function script_exit() {
     if [[ $# -eq 1 ]]; then
@@ -236,6 +251,34 @@ function check_binary() {
     verbose_print "Found dependency: $1"
 }
 
+# DESC: Exit with an error unless an option is followed by a value
+# ARGS: $1 (required): The option, e.g. --region
+#       $2 (required): The number of arguments left, counting the option
+# OUTS: None
+# RETS: None
+function require_option_value() {
+    if [[ $2 -lt 2 ]]; then
+        script_exit "No value provided for $1." 1
+    fi
+}
+
+# DESC: Pick the WildFire cloud that API requests go to
+# ARGS: None
+# OUTS: $api_url: Read-only base URL of the API, from --region or WF_REGION
+# RETS: None. Exits with an error message for an unknown region.
+function select_region() {
+    local name="${region:-${WF_REGION-}}"
+    if [[ -z $name || $name == global ]]; then
+        api_url="$global_api_url"
+    elif [[ $name =~ ^[a-z]+$ && " $regions " == *" $name "* ]]; then
+        api_url="https://$name.wildfire.paloaltonetworks.com/publicapi"
+    else
+        script_exit "Invalid region: $name. Use global or one of: $regions" 1
+    fi
+    readonly api_url
+    verbose_print "Using the WildFire API at $api_url"
+}
+
 # DESC: Check whether a service account is set for token authentication
 # ARGS: None
 # OUTS: None
@@ -279,8 +322,16 @@ function resolve_tsg_id() {
 #       $token_source: env or client, in token mode
 #       $access_token: The token from WF_ACCESS_TOKEN
 #       $tsg_id: See resolve_tsg_id()
-# RETS: None. Exits with an error message if no credentials are set.
+#       $agent: The API key type from --agent or WF_AGENT, empty if not set
+# RETS: None. Exits with an error message if no credentials are set, or for
+#       an unknown agent.
 function select_auth() {
+    agent="${agent:-${WF_AGENT-}}"
+    case $agent in
+        '' | pcc | prismaaccessapi) ;;
+        *) script_exit "Invalid agent: $agent. Use pcc or prismaaccessapi." 1 ;;
+    esac
+
     if [[ -n ${api_key-} ]]; then
         auth_mode=key
         verbose_print "Using the API key from -k ending in: ${api_key: -4}"
@@ -297,17 +348,45 @@ function select_auth() {
     else
         script_exit 'No credentials set. Set WF_CLIENT_ID and WF_CLIENT_SECRET for token authentication, or pass an API key with -k or WF_API_KEY.' 1
     fi
+
+    if [[ -n $agent && $auth_mode == key ]]; then
+        verbose_print "Sending the API key type: $agent"
+    elif [[ -n $agent ]]; then
+        verbose_print "Ignoring --agent $agent: it only applies to API keys"
+    fi
 }
 
 # DESC: Escape a value for a double-quoted string in a curl config file
 # ARGS: $1 (required): The value
 # OUTS: The escaped value on stdout
 # RETS: None
+# NOTE: Escaping line breaks keeps a value from adding lines to the config.
 function curl_config_escape() {
     local value="$1"
     value=${value//"\\"/"\\\\"}
     value=${value//'"'/'\"'}
+    value=${value//$'\n'/'\n'}
+    value=${value//$'\r'/'\r'}
     printf '%s' "$value"
+}
+
+# DESC: Print a curl -F argument that uploads a file in the form field "file"
+# ARGS: $1 (required): Path of the file to upload
+#       $2 (optional): File name to send instead of the one in the path
+# OUTS: The argument on stdout
+# RETS: None
+# NOTE: curl splits a -F value at ; and , unless the file name is in double
+#       quotes, and inside the quotes \ and " need a backslash.
+function form_file() {
+    local path="$1" name="${2-}"
+    path=${path//"\\"/"\\\\"}
+    path=${path//'"'/'\"'}
+    printf 'file=@"%s"' "$path"
+    if [[ -n $name ]]; then
+        name=${name//"\\"/"\\\\"}
+        name=${name//'"'/'\"'}
+        printf ';filename="%s"' "$name"
+    fi
 }
 
 # DESC: Exchange the service account in WF_CLIENT_ID and WF_CLIENT_SECRET for
@@ -395,6 +474,9 @@ function auth_config() {
     case ${auth_mode-} in
         key)
             printf 'form-string = "apikey=%s"\n' "$(curl_config_escape "$api_key")"
+            if [[ -n ${agent-} ]]; then
+                printf 'form-string = "agent=%s"\n' "$agent"
+            fi
             ;;
         token)
             printf 'header = "Authorization: Bearer %s"\n' "$(curl_config_escape "$access_token")"
@@ -416,11 +498,27 @@ Usage:
 
 Commands:
     get-verdict HASH            Get the verdict for a file hash (md5 or sha256 hexdigest)
-    submit-file FILE_PATH       Submit a file to the WildFire API
+    get-verdict --url URL       Get the verdict for a web page
+    get-verdict --submit-and-wait [--timeout SECONDS] [--password PASSWORD] FILE
+                                Submit FILE unless WildFire knows it, then wait for its
+                                verdict. Gives up after --timeout seconds (default 3600).
+    get-verdicts FILE           Get the verdicts for up to 500 hashes, one per line in FILE
+    submit-file [--password PASSWORD] [--unless-verdict] FILE
+                                Submit a file. --password decrypts an encrypted sample.
+                                --unless-verdict prints the verdict instead of submitting a
+                                file that WildFire already knows.
+    submit-url URL              Submit a file hosted at a URL
+    submit-link URL             Submit a web page
+    submit-links FILE           Submit up to 1000 web pages, one URL per line in FILE
     get-sample HASH             Download the sample file for a hash
-    get-test-file TYPE [PATH]   Download a test file of type pe, macos, apk or elf
+    get-pcap HASH [PLATFORM]    Download the packet capture of a malware sample, optionally
+                                for one analysis platform number, such as 61
     get-report HASH [FORMAT]    Download the report for a hash as xml, pdf (default) or maec
-    submit-url URL              Submit a URL to the WildFire API
+    get-report --url URL        Print the JSON report for a web page
+    get-webartifacts URL [TYPES]
+                                Download the screenshots and files of a web page analysis as
+                                a .tgz. TYPES: screenshot, download_files or both (default).
+    get-test-file TYPE [PATH]   Download a test file of type pe, macos, apk or elf
     get-token                   Print an access token from the service account
 
 Options:
@@ -430,6 +528,11 @@ Options:
     -cr|--cron                  Run silently unless we encounter an error
     -k |--api-key KEY           The WildFire API key. Alternative: WF_API_KEY environment variable.
     -r |--raw                   Provide raw XML output from API.
+       --agent AGENT            API key type: pcc (Prisma Cloud Compute) or prismaaccessapi
+                                (Prisma Access). Alternative: WF_AGENT.
+       --region REGION          Regional cloud: eu, jp, sg, uk, ca, au, de, in, ch, pl, id,
+                                tw, fr, qatar, kr, za, il, sa, it, es or br. Default: global.
+                                Alternative: WF_REGION.
 
 Authentication, the first one set is used:
     -k KEY                      API key (legacy)
@@ -442,15 +545,20 @@ Authentication, the first one set is used:
     To use one access token for several runs:
         export WF_ACCESS_TOKEN="\$(./$script_name get-token)"
 
-Exit status of get-verdict:
+Exit status of get-verdict and submit-file --unless-verdict:
     0  Benign
     1  Error (invalid hash, API or network failure)
     3  Malware, grayware, phishing or C2
-    4  No verdict yet (pending, unknown, analysis error)
+    4  No verdict yet (pending, unknown, analysis error, just submitted, timed out)
+
+    get-verdicts exits 3 if any hash is malicious, else 1 if any is invalid, else 4 if
+    any has no verdict yet, else 0. get-report --url and get-webartifacts exit 4 when
+    WildFire has no report or web artifacts for the URL.
 
 Dependencies:
     - bash 3.2+
     - curl
+    - sha256sum, shasum or openssl, for --submit-and-wait and --unless-verdict
 
 EOF
 }
@@ -479,14 +587,22 @@ function parse_params() {
                 cron=true
                 ;;
             -k | --api-key)
-                if [[ $# -lt 2 ]]; then
-                    script_exit "No value provided for $param." 1
-                fi
+                require_option_value "$param" $#
                 api_key="$2"
                 shift
                 ;;
             -r | --raw)
                 raw_output=true
+                ;;
+            --agent)
+                require_option_value "$param" $#
+                agent="$2"
+                shift
+                ;;
+            --region)
+                require_option_value "$param" $#
+                region="$2"
+                shift
                 ;;
             -*)
                 script_exit "Invalid parameter was provided: $param" 1
@@ -521,7 +637,24 @@ function xml_value() {
     printf '%s\n' "$value"
 }
 
-# DESC: POST to a WildFire API endpoint that answers with XML
+# DESC: Step to the next <tag>...</tag> element in $xml_rest, for responses
+#       with a list of elements
+# ARGS: $1 (required): Tag name
+# OUTS: $xml_block: The content of the element
+#       $xml_rest: The XML after the element
+# RETS: 0 if there was an element, 1 if there are no more. Only call this as
+#       the condition of a while or if: xml_rest="$xml"; while next_xml_block
+#       tag; do ...; done
+function next_xml_block() {
+    if [[ $xml_rest != *"<$1>"* ]]; then
+        return 1
+    fi
+    xml_rest="${xml_rest#*"<$1>"}"
+    xml_block="${xml_rest%%"</$1>"*}"
+    xml_rest="${xml_rest#*"</$1>"}"
+}
+
+# DESC: POST to a WildFire API endpoint that answers with XML or JSON
 # ARGS: $1 (required): Endpoint path below $api_url, e.g. get/verdict
 #       $@ (optional): Extra curl arguments, usually form fields
 # OUTS: $api_response: The response body
@@ -548,8 +681,12 @@ function api_call() {
 # ARGS: $1 (required): Endpoint path below $api_url, e.g. get/sample
 #       $@ (required): curl arguments: an output option (-o PATH, or -OJ for
 #                      the server's file name) and any form fields
+#       $empty_download_message (optional): What to print when the API sends
+#                      an empty file, instead of a generic message
 # OUTS: None
 # RETS: None. Exits with an error message unless the API returns HTTP 200.
+#       Exits 4 when the API sends an empty file, which it does for web
+#       artifacts of a URL it never analysed, and removes the file.
 # NOTE: Credentials and retries work as in api_call(). get-test-file sets no
 #       credentials, so test file requests go out without any.
 function api_download() {
@@ -569,6 +706,11 @@ function api_download() {
         fi
     done
     handle_http_status "$http_code"
+    if [[ ! -s $filename ]]; then
+        rm -f "$filename"
+        printf '%s\n' "${empty_download_message:-The API sent an empty file. Nothing was saved.}" >&2
+        exit 4
+    fi
     pretty_print "Download successful. File saved as: $filename"
 }
 
@@ -588,13 +730,16 @@ function handle_http_status() {
             elif [[ ${auth_mode-} == token ]]; then
                 script_exit 'Error 401: The API rejected the access token from the service account. Check its WildFire API token in Strata Cloud Manager.' 1
             fi
-            script_exit "Error 401: Invalid API key. Ensure that the API key is correct." 1
+            if [[ -z ${agent-} ]]; then
+                script_exit "Error 401: Invalid API key. Ensure that the API key is correct. Prisma Access and Prisma Cloud Compute keys also need --agent." 1
+            fi
+            script_exit "Error 401: Invalid API key. Ensure that the API key is correct and belongs to the --agent product." 1
             ;;
         403)
             script_exit "Error 403: Permission Denied. Ensure your credentials have the necessary permissions." 1
             ;;
         404)
-            script_exit "Error 404: Not Found. The sample or report was not found." 1
+            script_exit "Error 404: Not Found. WildFire has no data for this hash or URL." 1
             ;;
         405)
             script_exit "Error 405: Unsupported Method." 1
@@ -612,7 +757,7 @@ function handle_http_status() {
             script_exit "Error 420: Insufficient Arguments. Ensure the request has the required request parameters." 1
             ;;
         421)
-            script_exit "Error 421: Invalid Argument. Likely invalid hash." 1
+            script_exit "Error 421: Invalid Argument. Check the hash, URL or other arguments." 1
             ;;
         422)
             script_exit "Error 422: Unprocessable Entities. The provided file or URL cannot be processed." 1
@@ -648,51 +793,427 @@ function print_upload_info() {
     printf 'Size:      %s bytes\n' "$(xml_value "$1" size)"
 }
 
-# DESC: Print the verdict for a file hash
-# ARGS: $1 (required): md5 or sha256 hash
+# DESC: Print the submit-link-info elements of a submit-link or submit-links
+#       response, or the raw XML with --raw
+# ARGS: $1 (required): XML response
+# OUTS: None
+# RETS: None
+function print_link_info() {
+    local separator=''
+    if [[ -n ${raw_output-} ]]; then
+        printf '%s\n' "$1"
+        return 0
+    fi
+    pretty_print 'Submit Link Info' "$ta_bold"
+    xml_rest="$1"
+    while next_xml_block submit-link-info; do
+        printf '%s' "$separator"
+        separator=$'\n'
+        printf 'URL:    %s\n' "$(xml_value "$xml_block" url)"
+        printf 'SHA256: %s\n' "$(xml_value "$xml_block" sha256)"
+        printf 'MD5:    %s\n' "$(xml_value "$xml_block" md5)"
+    done
+}
+
+# DESC: Describe a verdict code from the API
+# ARGS: $1 (required): The verdict code
+# OUTS: $verdict_label: Name of the verdict
+#       $verdict_colour: Colour to print it in
+#       $verdict_status: Exit status for it, see script_usage()
+# RETS: None
+function classify_verdict() {
+    case $1 in
+        0) verdict_label='Benign' verdict_colour="$fg_green" verdict_status=0 ;;
+        1) verdict_label='Malware' verdict_colour="$fg_red" verdict_status=3 ;;
+        2) verdict_label='Grayware' verdict_colour="$fg_red" verdict_status=3 ;;
+        4) verdict_label='Phishing' verdict_colour="$fg_magenta" verdict_status=3 ;;
+        5) verdict_label='C2' verdict_colour="$fg_red" verdict_status=3 ;;
+        -100) verdict_label='Pending' verdict_colour="$fg_blue" verdict_status=4 ;;
+        -101) verdict_label='Error' verdict_colour="$fg_yellow" verdict_status=4 ;;
+        -102) verdict_label='Unknown' verdict_colour="$fg_yellow" verdict_status=4 ;;
+        -103) verdict_label='Invalid hash' verdict_colour="$fg_yellow" verdict_status=1 ;;
+        *) verdict_label='Unrecognised' verdict_colour="$fg_yellow" verdict_status=4 ;;
+    esac
+}
+
+# DESC: Get the verdict for a file hash or a web page
+# ARGS: $1 (required): The form field: hash or url
+#       $2 (required): The hash or URL
+# OUTS: $api_response: The XML response
+#       $verdict_code: The verdict code, see classify_verdict()
+# RETS: None
+function fetch_verdict() {
+    api_call get/verdict --form-string "$1=$2"
+    verdict_code="$(xml_value "$api_response" verdict)"
+}
+
+# DESC: Print the verdict in a get-verdict response, or the raw XML with --raw
+# ARGS: $1 (required): XML response with one get-verdict-info element
+# OUTS: See classify_verdict()
+# RETS: None
+function print_verdict() {
+    local code field value
+    code="$(xml_value "$1" verdict)"
+    classify_verdict "$code"
+    if [[ -n ${raw_output-} ]]; then
+        printf '%s\n' "$1"
+        return 0
+    fi
+    pretty_print 'Verdict' "$ta_bold"
+    for field in url:URL md5:MD5 sha256:SHA256 analysis_time:Analysed valid:Valid; do
+        value="$(xml_value "$1" "${field%%:*}")"
+        if [[ -n $value ]]; then
+            printf '%-10s%s\n' "${field#*:}:" "$value"
+        fi
+    done
+    printf '%-10s' 'Verdict:'
+    pretty_print "$verdict_label" "$verdict_colour" true
+    printf ' (%s)\n' "$code"
+}
+
+# DESC: Exit with an error unless the API accepts a sample password
+# ARGS: $1 (required): The password, empty for none
+# OUTS: None
+# RETS: None
+function check_password() {
+    if [[ ${#1} -gt 256 ]]; then
+        script_exit 'The password is longer than 256 characters.' 1
+    fi
+}
+
+# DESC: Upload a file to /submit/file
+# ARGS: $1 (required): Path of the file
+#       $2 (optional): Password that decrypts the file
+# OUTS: $api_response: The XML response
+# RETS: None
+# NOTE: The password goes on curl's command line. It protects a sample, not
+#       an account, and is already on this script's command line.
+function upload_file() {
+    local args=(-F "$(form_file "$1")")
+    if [[ -n ${2-} ]]; then
+        args+=(--form-string "password=$2")
+    fi
+    api_call submit/file "${args[@]}"
+}
+
+# DESC: Compute the SHA256 of a file
+# ARGS: $1 (required): Path of the file
+# OUTS: $file_sha256: The lowercase hex digest
+# RETS: None. Exits with an error message if no hash tool is installed.
+# NOTE: Call this in the current shell, not in $(...), so that its errors end
+#       the script.
+function hash_file() {
+    local path="$1" output pattern='^[0-9a-f]{64}$'
+    if [[ $path == -* ]]; then
+        path="./$path"
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        output="$(sha256sum "$path")"
+    elif command -v shasum >/dev/null 2>&1; then
+        output="$(shasum -a 256 "$path")"
+    elif command -v openssl >/dev/null 2>&1; then
+        # OpenSSL prints SHA2-256(path)= hex, LibreSSL SHA256(path)= hex
+        output="$(openssl dgst -sha256 "$path")"
+        output="${output##* }"
+    else
+        script_exit 'Hashing a file needs sha256sum, shasum or openssl.' 1
+    fi
+    # sha256sum and shasum print "hex  path", with a \ in front for a path
+    # that holds a backslash or a line break
+    output="${output%% *}"
+    output="${output#\\}"
+    if [[ ! $output =~ $pattern ]]; then
+        script_exit "Could not compute the SHA256 of $1." 1
+    fi
+    file_sha256="$output"
+}
+
+# DESC: Count the lines in a file that hold more than white space
+# ARGS: $1 (required): Path of the file
+# OUTS: $line_count: The number of lines
+# RETS: None
+# NOTE: A \r on its own also ends a line, as /submit/links allows.
+function count_lines() {
+    local line
+    line_count=0
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ -n ${line//[[:space:]]/} ]]; then
+            line_count=$((line_count + 1))
+        fi
+    done < <(tr '\r' '\n' <"$1")
+}
+
+# DESC: Make sure that a links file starts with the panlnk line that
+#       /submit/links needs
+# ARGS: $1 (required): Path of the links file
+# OUTS: $links_path: $1, or a temporary copy that starts with panlnk
+#       $temp_file: The temporary copy, which script_trap_exit() removes
+# RETS: None. Exits with an error message if the file holds no links, or more
+#       than 1000.
+function prepare_links_file() {
+    local line='' first rest ending=$'\n'
+    IFS= read -r line <"$1" || true
+    first="${line%%$'\r'*}"
+    rest="${line#"$first"}"
+    count_lines "$1"
+    if [[ $first == panlnk ]]; then
+        line_count=$((line_count - 1))
+    fi
+    if [[ $line_count -lt 1 ]]; then
+        script_exit "No links in $1." 1
+    fi
+    if [[ $line_count -gt 1000 ]]; then
+        script_exit "submit-links takes at most 1000 links. $1 has $line_count." 1
+    fi
+    if [[ $first == panlnk ]]; then
+        links_path="$1"
+        return 0
+    fi
+
+    # Write panlnk with the line break the file uses: \r\n, \r or \n
+    if [[ $rest == $'\r' ]]; then
+        ending=$'\r\n'
+    elif [[ -n $rest ]]; then
+        ending=$'\r'
+    fi
+    temp_file="$(mktemp "${TMPDIR:-/tmp}/$script_name.XXXXXX")"
+    {
+        printf 'panlnk%s' "$ending"
+        cat "$1"
+    } >"$temp_file"
+    links_path="$temp_file"
+    verbose_print "Added a panlnk line to a copy of $1"
+}
+
+# DESC: Submit a file unless WildFire knows it, then poll its verdict until it
+#       is no longer pending or the time runs out
+# ARGS: $1 (required): Path of the file
+#       $2 (required): Seconds to wait at most
+#       $3 (optional): Password that decrypts the file
+# OUTS: $api_response, $verdict_code: The last verdict, see fetch_verdict()
+#       $wait_timed_out: true if the verdict was still pending at the end
+# RETS: None
+# NOTE: Only a service account renews its access token. A token from
+#       WF_ACCESS_TOKEN alone expires after 15 minutes.
+function submit_and_wait() {
+    local deadline=$((SECONDS + $2)) since=$SECONDS delay remaining verdict_xml
+    wait_timed_out=''
+    hash_file "$1"
+    verbose_print "Checking the verdict for $1 (SHA256 $file_sha256)"
+    fetch_verdict hash "$file_sha256"
+    case $verdict_code in
+        -102)
+            verdict_xml="$api_response"
+            upload_file "$1" "${3-}"
+            if [[ -n ${verbose-} ]]; then
+                print_upload_info "$api_response" >&2
+            fi
+            api_response="$verdict_xml"
+            printf 'Submitted %s. WildFire takes a few minutes to analyse it.\n' "$1" >&2
+            since=$SECONDS
+            delay=$wait_first
+            ;;
+        -100)
+            verbose_print 'WildFire is still analysing this file.'
+            delay=$wait_fast
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+
+    # Right after a submission the verdict can still be -102
+    while [[ $verdict_code == -100 || $verdict_code == -102 ]]; do
+        remaining=$((deadline - SECONDS))
+        if [[ $remaining -le 0 ]]; then
+            wait_timed_out=true
+            return 0
+        fi
+        if [[ $delay -gt $remaining ]]; then
+            delay=$remaining
+        fi
+        verbose_print "Checking the verdict again in $delay seconds"
+        sleep "$delay"
+        fetch_verdict hash "$file_sha256"
+        if [[ $((SECONDS - since)) -lt $wait_fast_until ]]; then
+            delay=$wait_fast
+        else
+            delay=$wait_slow
+        fi
+    done
+}
+
+# DESC: Print the verdict for a file hash or a web page, or submit a file and
+#       wait for its verdict
+# ARGS: $@ (required): HASH, --url URL, or --submit-and-wait [--timeout
+#                      SECONDS] [--password PASSWORD] FILE
 # OUTS: None
 # RETS: Does not return. Exits with the verdict status from script_usage().
 function get_verdict() {
-    if [[ $# -lt 1 ]]; then
-        script_exit 'No hash provided for get-verdict command.' 1
+    local url='' wait='' timeout='' password=''
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --url)
+                require_option_value "$1" $#
+                url="$2"
+                shift
+                ;;
+            --submit-and-wait)
+                wait=true
+                ;;
+            --timeout)
+                require_option_value "$1" $#
+                timeout="$2"
+                shift
+                ;;
+            --password)
+                require_option_value "$1" $#
+                password="$2"
+                shift
+                ;;
+            --)
+                shift
+                break
+                ;;
+            -*)
+                script_exit "Invalid option for get-verdict: $1" 1
+                ;;
+            *)
+                break
+                ;;
+        esac
+        shift
+    done
+
+    if [[ -n $url && -n $wait ]]; then
+        script_exit 'Use either --url or --submit-and-wait, not both.' 1
+    fi
+    if [[ -n $url && $# -gt 0 ]]; then
+        script_exit 'Pass either a hash or --url URL, not both.' 1
+    fi
+    if [[ -z $wait && -n $timeout$password ]]; then
+        script_exit '--timeout and --password only work with --submit-and-wait.' 1
     fi
 
-    verbose_print "Performing get-verdict for $1"
-    api_call get/verdict --form-string "hash=$1"
+    wait_timed_out=''
+    if [[ -n $wait ]]; then
+        if [[ $# -lt 1 ]]; then
+            script_exit 'No file provided for get-verdict --submit-and-wait.' 1
+        fi
+        if [[ -n $timeout && ! $timeout =~ ^[0-9]+$ ]]; then
+            script_exit "Invalid timeout: $timeout. Use a number of seconds." 1
+        fi
+        check_password "$password"
+        if [[ ! -f $1 ]]; then
+            script_exit "File not found: $1" 1
+        fi
+        timeout="${timeout:-$wait_timeout}"
+        submit_and_wait "$1" "$timeout" "$password"
+    elif [[ -n $url ]]; then
+        verbose_print "Performing get-verdict for $url"
+        fetch_verdict url "$url"
+    else
+        if [[ $# -lt 1 ]]; then
+            script_exit 'No hash provided for get-verdict command.' 1
+        fi
+        verbose_print "Performing get-verdict for $1"
+        fetch_verdict hash "$1"
+    fi
 
-    local code label colour status
-    code="$(xml_value "$api_response" verdict)"
-    case $code in
-        0) label='Benign' colour="$fg_green" status=0 ;;
-        1) label='Malware' colour="$fg_red" status=3 ;;
-        2) label='Grayware' colour="$fg_red" status=3 ;;
-        4) label='Phishing' colour="$fg_magenta" status=3 ;;
-        5) label='C2' colour="$fg_red" status=3 ;;
-        -100) label='Pending' colour="$fg_blue" status=4 ;;
-        -101) label='Error' colour="$fg_yellow" status=4 ;;
-        -102) label='Unknown' colour="$fg_yellow" status=4 ;;
-        -103) label='Invalid hash' colour="$fg_yellow" status=1 ;;
-        *) label='Unrecognised' colour="$fg_yellow" status=4 ;;
-    esac
+    print_verdict "$api_response"
+    if [[ -n $wait_timed_out ]]; then
+        printf 'No verdict after %s seconds.\n' "$timeout" >&2
+    fi
+    exit "$verdict_status"
+}
 
+# DESC: Print the verdicts for the hashes in a file
+# ARGS: $1 (required): Path of a file with up to 500 hashes, one per line
+# OUTS: None
+# RETS: Does not return. Exits 3 if any hash is malicious, else 1 if any is
+#       invalid, else 4 if any has no verdict yet, else 0.
+function get_verdicts() {
+    local status=0 count=0 code sha256 md5
+    if [[ $# -lt 1 ]]; then
+        script_exit 'No file provided for get-verdicts command.' 1
+    fi
+    if [[ ! -f $1 ]]; then
+        script_exit "File not found: $1" 1
+    fi
+    count_lines "$1"
+    if [[ $line_count -lt 1 ]]; then
+        script_exit "No hashes in $1." 1
+    fi
+    if [[ $line_count -gt 500 ]]; then
+        script_exit "get-verdicts takes at most 500 hashes. $1 has $line_count." 1
+    fi
+
+    verbose_print "Performing get-verdicts for the $line_count hashes in $1"
+    api_call get/verdicts -F "$(form_file "$1")"
+
+    if [[ -z ${raw_output-} ]]; then
+        pretty_print 'Verdicts' "$ta_bold"
+    fi
+    xml_rest="$api_response"
+    while next_xml_block get-verdict-info; do
+        count=$((count + 1))
+        code="$(xml_value "$xml_block" verdict)"
+        classify_verdict "$code"
+        case "$status:$verdict_status" in
+            3:* | *:3) status=3 ;;
+            1:* | *:1) status=1 ;;
+            4:* | *:4) status=4 ;;
+            *) status=0 ;;
+        esac
+        if [[ -z ${raw_output-} ]]; then
+            sha256="$(xml_value "$xml_block" sha256)"
+            md5="$(xml_value "$xml_block" md5)"
+            printf '%-64s  ' "${sha256:-$md5}"
+            pretty_print "$verdict_label" "$verdict_colour" true
+            printf ' (%s)\n' "$code"
+        fi
+    done
     if [[ -n ${raw_output-} ]]; then
         printf '%s\n' "$api_response"
-    else
-        pretty_print 'Verdict' "$ta_bold"
-        printf 'MD5:     %s\n' "$(xml_value "$api_response" md5)"
-        printf 'SHA256:  %s\n' "$(xml_value "$api_response" sha256)"
-        printf 'Verdict: '
-        pretty_print "$label" "$colour" true
-        printf ' (%s)\n' "$code"
+    fi
+    if [[ $count -eq 0 ]]; then
+        script_exit 'The API returned no verdicts.' 1
     fi
     exit "$status"
 }
 
 # DESC: Submit a file to the WildFire API
-# ARGS: $1 (required): The file path to submit
+# ARGS: $@ (required): [--password PASSWORD] [--unless-verdict] FILE
 # OUTS: None
-# RETS: None
+# RETS: None. With --unless-verdict, does not return: exits with the verdict
+#       status from script_usage(), or 4 after submitting the file.
 function submit_file() {
+    local password='' unless=''
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --password)
+                require_option_value "$1" $#
+                password="$2"
+                shift
+                ;;
+            --unless-verdict)
+                unless=true
+                ;;
+            --)
+                shift
+                break
+                ;;
+            -*)
+                script_exit "Invalid option for submit-file: $1" 1
+                ;;
+            *)
+                break
+                ;;
+        esac
+        shift
+    done
+
+    check_password "$password"
     if [[ $# -lt 1 ]]; then
         script_exit 'No file path provided for submit-file command.' 1
     fi
@@ -700,9 +1221,23 @@ function submit_file() {
         script_exit "File not found: $1" 1
     fi
 
+    if [[ -n $unless ]]; then
+        hash_file "$1"
+        verbose_print "Checking the verdict for $1 (SHA256 $file_sha256)"
+        fetch_verdict hash "$file_sha256"
+        if [[ $verdict_code != -102 ]]; then
+            verbose_print 'WildFire knows this file. Not submitting it.'
+            print_verdict "$api_response"
+            exit "$verdict_status"
+        fi
+    fi
+
     verbose_print "Submitting file $1 to WildFire API"
-    api_call submit/file -F "file=@$1"
+    upload_file "$1" "$password"
     print_upload_info "$api_response"
+    if [[ -n $unless ]]; then
+        exit 4
+    fi
 }
 
 # DESC: Submit a URL to the WildFire API
@@ -729,6 +1264,38 @@ function submit_url() {
     print_upload_info "$api_response"
 }
 
+# DESC: Submit a web page to the WildFire API
+# ARGS: $1 (required): The URL of the web page
+# OUTS: None
+# RETS: None
+function submit_link() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'No URL provided for submit-link command.' 1
+    fi
+
+    verbose_print "Submitting link $1 to WildFire API"
+    api_call submit/link --form-string "link=$1"
+    print_link_info "$api_response"
+}
+
+# DESC: Submit the web pages listed in a file to the WildFire API
+# ARGS: $1 (required): Path of a file with up to 1000 URLs, one per line
+# OUTS: None
+# RETS: None
+function submit_links() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'No file provided for submit-links command.' 1
+    fi
+    if [[ ! -f $1 ]]; then
+        script_exit "File not found: $1" 1
+    fi
+
+    prepare_links_file "$1"
+    verbose_print "Submitting the $line_count links in $1 to WildFire API"
+    api_call submit/links -F "$(form_file "$links_path" "${1##*/}")"
+    print_link_info "$api_response"
+}
+
 # DESC: Get the sample file for a given hash
 # ARGS: $1 (required): The file hash to get the sample for
 # OUTS: None
@@ -740,6 +1307,28 @@ function get_sample() {
 
     verbose_print "Fetching sample for hash $1 from WildFire API"
     api_download get/sample -OJ --form-string "hash=$1"
+}
+
+# DESC: Get the packet capture that WildFire recorded while analysing a sample
+# ARGS: $1 (required): The file hash of the sample
+#       $2 (optional): The analysis platform number, such as 61
+# OUTS: None
+# RETS: None
+function get_pcap() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'No hash provided for get-pcap command.' 1
+    fi
+
+    local args=(-OJ --form-string "hash=$1")
+    if [[ -n ${2-} ]]; then
+        if [[ ! $2 =~ ^[0-9]+$ ]]; then
+            script_exit "Invalid platform: $2. Use a platform number, such as 61." 1
+        fi
+        args+=(--form-string "platform=$2")
+    fi
+
+    verbose_print "Fetching the packet capture for hash $1 from WildFire API"
+    api_download get/pcap "${args[@]}"
 }
 
 # DESC: Get a test file of the specified type from the WildFire API
@@ -764,12 +1353,67 @@ function get_test_file() {
     fi
 }
 
-# DESC: Get the report for a file hash
-# ARGS: $1 (required): The file hash to get the report for
-#       $2 (optional): The format of the report: xml, pdf (default) or maec
+# DESC: Print the JSON report for a web page
+# ARGS: $1 (required): The URL of the web page
+# OUTS: The JSON on stdout
+# RETS: Does not return. Exits 0 with a report, 4 while the report is pending,
+#       1 on errors.
+function get_url_report() {
+    local success='"success"[[:space:]]*:[[:space:]]*true'
+    local report='"report"[[:space:]]*:[[:space:]]*("[^"]|[{])'
+    local best_match='"url_type"[[:space:]]*:[[:space:]]*"best match"'
+
+    verbose_print "Fetching the report for $1 from WildFire API"
+    api_call get/report --form-string "url=$1"
+    printf '%s\n' "$api_response"
+
+    if [[ ! $api_response =~ $success ]]; then
+        script_exit 'The API did not return a report.' 1
+    fi
+    if [[ $api_response =~ $best_match ]]; then
+        printf '%s\n' 'WildFire has no report for this exact URL. This report is for the best match.' >&2
+    fi
+    if [[ ! $api_response =~ $report ]]; then
+        printf '%s\n' 'No report yet. WildFire has not analysed this URL, or is still analysing it.' >&2
+        exit 4
+    fi
+    exit 0
+}
+
+# DESC: Get the report for a file hash, or for a web page with --url
+# ARGS: $@ (required): HASH [FORMAT], or --url URL. FORMAT is xml, pdf
+#                      (default) or maec.
 # OUTS: None
 # RETS: None
 function get_report() {
+    local url=''
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --url)
+                require_option_value "$1" $#
+                url="$2"
+                shift
+                ;;
+            --)
+                shift
+                break
+                ;;
+            -*)
+                script_exit "Invalid option for get-report: $1" 1
+                ;;
+            *)
+                break
+                ;;
+        esac
+        shift
+    done
+
+    if [[ -n $url ]]; then
+        if [[ $# -gt 0 ]]; then
+            script_exit 'Pass either a hash or --url URL, not both.' 1
+        fi
+        get_url_report "$url"
+    fi
     if [[ $# -lt 1 ]]; then
         script_exit 'No hash provided for get-report command.' 1
     fi
@@ -778,6 +1422,31 @@ function get_report() {
     verbose_print "Fetching report for hash $1 in format $format from WildFire API"
     api_download get/report -o "$1.$format" --form-string "hash=$1" \
         --form-string "format=$format"
+}
+
+# DESC: Download the screenshots and files of a web page analysis as a .tgz
+# ARGS: $1 (required): The URL of the web page
+#       $2 (optional): Comma-separated types: screenshot, download_files
+# OUTS: None
+# RETS: None. Exits 4 if WildFire has no web artifacts for the URL, see
+#       api_download().
+function get_webartifacts() {
+    if [[ $# -lt 1 ]]; then
+        script_exit 'No URL provided for get-webartifacts command.' 1
+    fi
+
+    local args=(-OJ --form-string "url=$1")
+    local pattern='^(screenshot|download_files)(,(screenshot|download_files))*$'
+    if [[ -n ${2-} ]]; then
+        if [[ ! $2 =~ $pattern ]]; then
+            script_exit "Invalid types: $2. Use screenshot, download_files or both, separated by a comma." 1
+        fi
+        args+=(--form-string "types=$2")
+    fi
+
+    verbose_print "Fetching the web artifacts for $1 from WildFire API"
+    empty_download_message="WildFire has no web artifacts for $1. It may never have analysed it."
+    api_download get/webartifacts "${args[@]}"
 }
 
 # DESC: Print an access token from the service account, for WF_ACCESS_TOKEN
@@ -812,18 +1481,23 @@ function main() {
         script_usage >&2
         exit 1
     fi
-    local command="$1"
+    local command="$1" needs_auth=true
     shift
 
     case $command in
-        get-test-file | get-token) ;;
-        get-verdict | submit-file | submit-url | get-sample | get-report)
-            select_auth
+        get-test-file | get-token)
+            needs_auth=''
             ;;
+        get-verdict | get-verdicts | submit-file | submit-url | submit-link | submit-links) ;;
+        get-sample | get-pcap | get-report | get-webartifacts) ;;
         *)
             script_exit "Invalid command was provided: $command" 1
             ;;
     esac
+    select_region
+    if [[ -n $needs_auth ]]; then
+        select_auth
+    fi
     check_binary curl
 
     # Each command has a function of the same name: get-verdict -> get_verdict
