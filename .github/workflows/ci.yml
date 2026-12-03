@@ -1,4 +1,4 @@
-name: release-after-test
+name: CI
 
 on:
   push:
@@ -7,14 +7,20 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+# The job only reads the repository
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: 'true'
+          persist-credentials: false
+          submodules: true
 
       - name: Install shellcheck and shfmt
         run: sudo apt-get update && sudo apt-get install -y shellcheck shfmt
@@ -25,7 +31,11 @@ jobs:
       - name: Verify script format
         run: shfmt -d -bn -ci -i 4 wildfire.sh
 
+      # The tests call the live WildFire API with WF_API_KEY. GitHub gives no
+      # secrets to pull requests from forks, so skip the tests there instead of
+      # failing. They run on main after merge.
       - name: Run BATS tests
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: ./test/bats/bin/bats test/test.bats
         env:
           WF_API_KEY: ${{ secrets.WF_API_KEY }}
