@@ -22,13 +22,6 @@ setup_file() {
     source "$env_file"
     set +a
   fi
-
-  # With a service account, the tests share one access token instead of each
-  # fetching their own. Without one, they use WF_API_KEY.
-  if [[ -z ${WF_ACCESS_TOKEN-} && -n ${WF_CLIENT_ID-} && -n ${WF_CLIENT_SECRET-} ]]; then
-    WF_ACCESS_TOKEN="$("$BATS_TEST_DIRNAME/../wildfire.sh" get-token)"
-    export WF_ACCESS_TOKEN
-  fi
 }
 
 setup() {
@@ -39,8 +32,29 @@ setup() {
   PATH="$BATS_TEST_DIRNAME/..:$PATH"
   script="$BATS_TEST_DIRNAME/../wildfire.sh"
 
+  # Tests that call the API share one access token. Offline tests skip it, so
+  # they run without a network.
+  if [[ " ${BATS_TEST_TAGS[*]-} " != *" offline "* ]]; then
+    use_shared_token
+  fi
+
   # Downloads land in a directory that bats removes after each test
   cd "$BATS_TEST_TMPDIR"
+}
+
+# With a service account, the tests share one access token instead of each
+# fetching their own. The first test that needs it fetches it. Without a
+# service account, the tests use WF_API_KEY.
+use_shared_token() {
+  local token_file="$BATS_FILE_TMPDIR/access-token"
+  if [[ -n ${WF_ACCESS_TOKEN-} || -z ${WF_CLIENT_ID-} || -z ${WF_CLIENT_SECRET-} ]]; then
+    return 0
+  fi
+  if [[ ! -s $token_file ]]; then
+    (umask 077 && "$script" get-token >"$token_file")
+  fi
+  WF_ACCESS_TOKEN="$(<"$token_file")"
+  export WF_ACCESS_TOKEN
 }
 
 require_service_account() {
@@ -331,6 +345,59 @@ assert_no_files() {
   assert_output --partial "Invalid option for get-verdict: --bogus"
 }
 
+# bats test_tags=offline
+@test "options after the arguments of a command fail instead of being ignored" {
+  touch sample.exe
+  run wildfire.sh -k offline submit-file sample.exe --password infected
+  assert_failure 1
+  assert_output --partial "Put options before the arguments of submit-file: --password"
+
+  run wildfire.sh -k offline submit-file sample.exe --unless-verdict
+  assert_failure 1
+  assert_output --partial "Put options before the arguments of submit-file: --unless-verdict"
+
+  run wildfire.sh -k offline get-verdict --submit-and-wait sample.exe --timeout 60
+  assert_failure 1
+  assert_output --partial "Put options before the arguments of get-verdict: --timeout"
+
+  run wildfire.sh -k offline get-sample "$MALWARE_SHA256" -v
+  assert_failure 1
+  assert_output --partial "Put options before the arguments of get-sample: -v"
+}
+
+# bats test_tags=offline
+@test "extra arguments fail instead of being ignored" {
+  run wildfire.sh -k offline get-report "$MALWARE_SHA256" xml extra
+  assert_failure 1
+  assert_output --partial "Too many arguments for get-report: extra"
+
+  run wildfire.sh -k offline get-verdict "$MALWARE_SHA256" "$MALWARE_MD5"
+  assert_failure 1
+  assert_output --partial "Too many arguments for get-verdict: $MALWARE_MD5"
+}
+
+# bats test_tags=offline
+@test "a command name with a space in it fails" {
+  run wildfire.sh -k offline "get-verdict get-sample"
+  assert_failure 1
+  assert_output --partial "Invalid command was provided: get-verdict get-sample"
+}
+
+# bats test_tags=offline
+@test "an exported temp_file is not removed on exit" {
+  touch victim.txt
+  run env temp_file="$PWD/victim.txt" wildfire.sh --help
+  assert_success
+  assert_file_exist victim.txt
+}
+
+# bats test_tags=offline
+@test "get-token ignores WF_REGION" {
+  run env -u WF_CLIENT_ID -u WF_CLIENT_SECRET WF_REGION=bogus wildfire.sh get-token
+  assert_failure 1
+  assert_output --partial "get-token needs WF_CLIENT_ID and WF_CLIENT_SECRET."
+}
+
 # ----------------------------------------------------------------------------
 # get-verdict --url
 
@@ -348,12 +415,13 @@ assert_no_files() {
   assert_output --partial "<url>$WEB_PAGE</url>"
 }
 
-@test "get-verdict --url for a page WildFire never analysed gives an outdated best match" {
+@test "get-verdict --url for a page WildFire never analysed is not called benign" {
   # WildFire answers with the verdict of a parent URL and marks it as no
   # longer valid
   run wildfire.sh -nc get-verdict --url "$(never_analysed_url)"
-  assert_success
+  assert_failure 4
   assert_output --partial "Valid:    No"
+  assert_output --partial "WildFire marks this verdict as no longer valid"
 }
 
 @test "get-verdict --url with something that is not a URL" {
@@ -423,6 +491,13 @@ assert_no_files() {
 }
 
 # bats test_tags=offline
+@test "get-verdict --submit-and-wait reads a timeout with a leading zero as base 10" {
+  run wildfire.sh -k offline get-verdict --submit-and-wait --timeout 08 missing.exe
+  assert_failure 1
+  assert_output --partial "File not found: missing.exe"
+}
+
+# bats test_tags=offline
 @test "get-verdict --submit-and-wait rejects a timeout that is not a number" {
   touch sample.exe
   run wildfire.sh -k offline get-verdict --submit-and-wait --timeout soon sample.exe
@@ -437,6 +512,10 @@ assert_no_files() {
   assert_output --partial "--timeout and --password only work with --submit-and-wait."
 
   run wildfire.sh -k offline get-verdict --password secret "$MALWARE_SHA256"
+  assert_failure 1
+  assert_output --partial "--timeout and --password only work with --submit-and-wait."
+
+  run wildfire.sh -k offline get-verdict --password "" "$MALWARE_SHA256"
   assert_failure 1
   assert_output --partial "--timeout and --password only work with --submit-and-wait."
 }
@@ -458,6 +537,14 @@ assert_no_files() {
   run_with_api_key -nc get-verdicts hashes.txt
   assert_failure 3
   assert_output --partial "Malware (1)"
+}
+
+@test "get-verdicts with CRLF line breaks and blank lines" {
+  printf '%s\r\n' "$MALWARE_SHA256" "" "  $UNKNOWN_SHA256  " >hashes.txt
+  run wildfire.sh -nc get-verdicts hashes.txt
+  assert_failure 3
+  assert_output --partial "$MALWARE_SHA256  Malware (1)"
+  assert_output --partial "Unknown (-102)"
 }
 
 @test "get-verdicts with raw output" {
@@ -560,6 +647,13 @@ assert_no_files() {
   assert_output --partial "File Name: te;st.exe"
 }
 
+@test "submit-file with a file name that starts with a dash" {
+  wildfire.sh get-test-file pe ./-test.exe
+  run wildfire.sh -nc submit-file -- -test.exe
+  assert_success
+  assert_output --partial "File Name: -test.exe"
+}
+
 @test "submit-file with a file WildFire cannot analyse" {
   head -c 1024 /dev/urandom >random.bin
   run wildfire.sh submit-file random.bin
@@ -569,7 +663,7 @@ assert_no_files() {
 
 # bats test_tags=offline
 @test "submit-file with missing file" {
-  run wildfire.sh submit-file missing.exe
+  run wildfire.sh -k offline submit-file missing.exe
   assert_failure 1
   assert_output --partial "File not found: missing.exe"
 }
@@ -716,6 +810,14 @@ assert_no_files() {
   run wildfire.sh -nc submit-links links.txt
   assert_success
   assert_output --partial "URL:    not a url"
+}
+
+# bats test_tags=offline
+@test "submit-links reads a file whose name starts with a dash" {
+  printf '\n \n' >-links.txt
+  run wildfire.sh -k offline submit-links -links.txt
+  assert_failure 1
+  assert_output --partial "No links in -links.txt."
 }
 
 # bats test_tags=offline
@@ -878,7 +980,7 @@ assert_no_files() {
 
 @test "get-report --url for a page WildFire never analysed gives a best match" {
   run --separate-stderr wildfire.sh get-report --url "$(never_analysed_url)"
-  assert_success
+  assert_failure 4
   assert_output --regexp '"url_type"[[:space:]]*:[[:space:]]*"best match"'
   [[ $stderr == *"This report is for the best match."* ]]
 }
@@ -889,6 +991,13 @@ assert_no_files() {
   assert_failure 4
   assert_output --regexp '"report"[[:space:]]*:[[:space:]]*""'
   [[ $stderr == *"No report yet."* ]]
+}
+
+@test "in cron mode, the note for exit 4 is still printed" {
+  run wildfire.sh -cr get-report --url "not a url"
+  assert_failure 4
+  assert_output --partial "No report yet."
+  refute_output --partial '"success"'
 }
 
 # bats test_tags=offline
@@ -981,6 +1090,13 @@ assert_no_files() {
   assert_file_exist "sample.elf"
 }
 
+@test "get-test-file to a device does not remove the device" {
+  run wildfire.sh get-test-file pe /dev/null
+  assert_success
+  assert_output --partial "File saved as: /dev/null"
+  [[ -c /dev/null ]]
+}
+
 @test "get-test-file to a directory that does not exist" {
   run wildfire.sh get-test-file pe missing/test.exe
   assert_failure 1
@@ -1019,31 +1135,82 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 }
 
 # bats test_tags=offline
-@test "prepare_links_file adds panlnk with the line break the file uses" {
+@test "write_list_file writes one entry per line with \\n line breaks" {
   printf 'http://a\nhttp://b' >lf.txt
-  printf 'panlnk\nhttp://a\nhttp://b' >lf.expected
-  printf 'http://a\r\nhttp://b\r\n' >crlf.txt
-  printf 'panlnk\r\nhttp://a\r\nhttp://b\r\n' >crlf.expected
+  printf 'http://a\r\n\r\n  http://b  \r\n' >crlf.txt
   printf 'http://a\rhttp://b\r' >cr.txt
-  printf 'panlnk\rhttp://a\rhttp://b\r' >cr.expected
+  printf 'panlnk\r\nhttp://a\r\nhttp://b\r\n' >header.txt
+  printf 'http://a\nhttp://b\n' >plain.expected
+  printf 'panlnk\nhttp://a\nhttp://b\n' >panlnk.expected
   run env TMPDIR="$BATS_TEST_TMPDIR" bash -c 'source "$1"; script_name=test
     for name in lf crlf cr; do
-      prepare_links_file "$name.txt"
-      cmp "$links_path" "$name.expected"
+      write_list_file "$name.txt"
+      cmp "$list_path" plain.expected
+      write_list_file "$name.txt" panlnk
+      cmp "$list_path" panlnk.expected
       echo "$name $line_count"
-    done' _ "$script"
+    done
+    write_list_file header.txt panlnk
+    cmp "$list_path" panlnk.expected
+    echo "header $line_count"' _ "$script"
   assert_success
   assert_output "lf 2
 crlf 2
-cr 2"
+cr 2
+header 2"
 }
 
 # bats test_tags=offline
-@test "prepare_links_file keeps a file that has the panlnk line" {
-  printf 'panlnk\r\nhttp://a\r\n' >links.txt
-  run bash -c 'source "$1"; prepare_links_file links.txt; echo "$links_path $line_count"' _ "$script"
+@test "form_file keeps a path that starts with a dash from reading stdin" {
+  run bash -c 'source "$1"; form_file -; echo; form_file "-a\"b"; echo' _ "$script"
   assert_success
-  assert_output "links.txt 1"
+  assert_output 'file=@"./-"
+file=@"./-a\"b"'
+}
+
+# Run submit_and_wait with the API replaced by answers given as arguments, one
+# per request: HTTP status and XML, separated by a space. Sleeps take no time.
+run_submit_and_wait() {
+  printf 'MZ' >sample.exe
+  run bash -c 'source "$1"; shift
+    script_name=test
+    colour_init
+    answers=("$@") calls=0
+    sleep() { :; }
+    api_request() {
+      http_code="${answers[calls]%% *}" api_response="${answers[calls]#* }"
+      calls=$((calls + 1))
+    }
+    submit_and_wait sample.exe 3600
+    echo "verdict $verdict_code after $calls requests"' _ "$script" "$@"
+}
+
+# bats test_tags=offline
+@test "submit_and_wait tries again after failed checks" {
+  run_submit_and_wait \
+    '200 <verdict>-102</verdict>' \
+    '200 <upload-file-info><sha256>x</sha256></upload-file-info>' \
+    '503 busy' \
+    '000 ' \
+    '200 <verdict>-100</verdict>' \
+    '500 error' \
+    '200 <verdict>1</verdict>'
+  assert_success
+  assert_output --partial "Checking the verdict failed (HTTP 503). Trying again at the next check."
+  assert_output --partial "Checking the verdict failed (HTTP 000)."
+  assert_output --partial "verdict 1 after 7 requests"
+}
+
+# bats test_tags=offline
+@test "submit_and_wait gives up after three failed checks in a row" {
+  run_submit_and_wait \
+    '200 <verdict>-102</verdict>' \
+    '200 <upload-file-info><sha256>x</sha256></upload-file-info>' \
+    '503 busy' \
+    '503 busy' \
+    '503 busy'
+  assert_failure 1
+  assert_output --partial "Error 503: Unexpected HTTP status code."
 }
 
 # ----------------------------------------------------------------------------

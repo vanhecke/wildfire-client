@@ -68,11 +68,14 @@ Exit status of get-verdict and submit-file --unless-verdict:
     0  Benign
     1  Error (invalid hash, API or network failure)
     3  Malware, grayware, phishing or C2
-    4  No verdict yet (pending, unknown, analysis error, just submitted, timed out)
+    4  No verdict yet (pending, unknown, analysis error, just submitted, timed out),
+       or a benign URL verdict that WildFire marks as no longer valid
 
     get-verdicts exits 3 if any hash is malicious, else 1 if any is invalid, else 4 if
-    any has no verdict yet, else 0. get-report --url and get-webartifacts exit 4 when
-    WildFire has no report or web artifacts for the URL.
+    any has no verdict yet, else 0. get-report --url exits 4 when WildFire has no report
+    for the exact URL. get-webartifacts exits 4 for a URL that WildFire never analysed.
+
+    Options of a command go before its arguments.
 
 Dependencies:
     - bash 3.2+
@@ -130,19 +133,19 @@ Submitting files and links:
   - [x] `--password` decrypts an encrypted sample before analysis. WildFire tries it before its own list of passwords. Only the `maec` report says whether decryption worked, and WildFire gives a sample it cannot decrypt a benign verdict. The password goes on curl's command line, since it protects a sample, not an account.
 - [x] `submit-url`: `/submit/url` submits a file hosted at a URL. Cloud only.
 - [x] `submit-link`: `/submit/link` submits a web page
-- [x] `submit-links`: `/submit/links` submits up to 1000 web pages from a text file, one URL per line. The API needs `panlnk` as the first line, and the script adds it to a copy of the file when it is missing.
+- [x] `submit-links`: `/submit/links` submits up to 1000 web pages from a text file, one URL per line. The API needs `panlnk` as the first line. The script uploads a copy of the file with that line, without blank lines, and with `\n` line breaks.
 - [ ] `submit-local-verdict-change`: `/submit/local-verdict-change` overrides the verdict of a sample. Appliance only.
 
 Getting verdicts, samples and reports:
 
 - [x] `get-verdict`: `/get/verdict`
-  - [x] `--url` gets the verdict of a web page
-- [x] `get-verdicts`: `/get/verdicts` returns verdicts for up to 500 hashes in one request, which uses less of the daily query quota than one `get-verdict` per hash
+  - [x] `--url` gets the verdict of a web page. For a URL it has not analysed, WildFire sends the verdict of a parent URL and marks it as no longer valid. The script exits 4 for such a verdict when it is benign.
+- [x] `get-verdicts`: `/get/verdicts` returns verdicts for up to 500 hashes in one request, which uses less of the daily query quota than one `get-verdict` per hash. The script uploads a copy of the list without blank lines and with `\n` line breaks, so a list saved on Windows works too.
 - [ ] `get-verdicts-changed`: `/get/verdicts/changed` lists samples whose verdict changed since a date, at most 30 days back. Appliance only.
 - [x] `get-sample`: `/get/sample`
 - [x] `get-pcap`: `/get/pcap` downloads the packet capture of a malware sample, optionally for one analysis platform. Packet captures exist for 90 days after the analysis.
 - [x] `get-report`: `/get/report`
-  - [x] `--url` prints the JSON report of a web page
+  - [x] `--url` prints the JSON report of a web page. It exits 4 when the report is empty, or is a best match for another URL.
 - [x] `get-webartifacts`: `/get/webartifacts` downloads the screenshots and downloaded files of a URL analysis as a `.tgz`. Cloud only. Not every analysed page has artifacts: for those the API answers 404. For a URL that WildFire never analysed it sends an empty file, which the script deletes before it exits 4.
 - [x] `get-test-file`: `/test/pe`, `/test/macos`, `/test/apk` and `/test/elf`. Cloud only, and needs no credentials.
 
@@ -152,7 +155,7 @@ Cloud only resources do not exist on a WildFire appliance. Appliance only resour
 
 - [x] API key in the `apikey` form field, from `-k` or `WF_API_KEY`. The docs now call this method legacy and say it will be deprecated.
 - [x] Token-based authentication, the method the docs recommend. The script exchanges a service account for a Bearer token on the first request, replaces it 60 seconds before it expires, and retries once with a new token after a 401. `get-token` prints a token for `WF_ACCESS_TOKEN`.
-- [x] `agent` form field for Prisma Cloud Compute (`pcc`) and Prisma Access (`prismaaccessapi`) API keys, from `--agent` or `WF_AGENT`. Untested against such a key: the tests only check that an access token ignores it and that an ordinary API key with it is rejected.
+- [x] `agent` form field for Prisma Cloud Compute (`pcc`) and Prisma Access (`prismaaccessapi`) API keys, from `--agent` or `WF_AGENT`. Untested against such a key: the tests only check that the script leaves it out with an access token, and that the API ignores it for an ordinary API key.
 - [x] Regional clouds, from `--region` or `WF_REGION`. The docs list 21 besides the global one, such as `https://eu.wildfire.paloaltonetworks.com/publicapi`.
 - [ ] WildFire appliance, at `https://<wf-appliance>/publicapi`. An appliance takes only the API keys it generates, and uses a private TLS certificate.
 
@@ -165,6 +168,7 @@ Both commands hash the file locally with `sha256sum`, `shasum` or `openssl`, and
   - The first check comes 5 minutes after the submission, as the docs advise. After that it checks every minute until 15 minutes in, then every 5 minutes.
   - It gives up after an hour, or after `--timeout SECONDS`, and exits 4.
   - A sample that never finishes costs about 21 of the 1,050 daily queries.
+  - A check that fails with a network error or a 5xx answer is tried again at the next check. Three failed checks in a row end the wait with exit 1.
 
 ## Installation
 
@@ -198,9 +202,9 @@ EOF
 
 With a service account, the suite fetches one access token and shares it between the tests. Without one, the tests use `WF_API_KEY`, and the tests written for the service account skip.
 
-A run submits about 16 samples and links and makes about 75 queries, against a daily quota of 150 uploads and 1,050 queries. The slow tests add 3 samples and about 60 queries.
+A run submits about 17 samples and links and makes about 80 queries, against a daily quota of 150 uploads and 1,050 queries. The slow tests add 3 samples and about 60 queries.
 
-The tests tagged `offline` check argument handling and the script's helpers without calling the WildFire API. On macOS, put `/bin` first in `PATH` to run them on bash 3.2:
+The tests tagged `offline` check argument handling and the script's helpers without calling the WildFire API or fetching an access token, so they need no network. On macOS, put `/bin` first in `PATH` to run them on bash 3.2:
 
 ```sh
 PATH=/bin:$PATH ./test/bats/bin/bats --filter-tags offline test/test.bats
