@@ -1,0 +1,88 @@
+name: Release
+
+# Publishes wildfire.sh when a version tag such as v1.0.0 is pushed, as a GitHub
+# release asset and as an OCI artifact on ghcr.io. See "Releasing" in README.md.
+on:
+  push:
+    tags: [ "v*" ]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release
+      packages: write # push to ghcr.io
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Install shellcheck and shfmt
+        run: sudo apt-get update && sudo apt-get install -y shellcheck shfmt
+
+      - name: Lint script
+        run: shellcheck wildfire.sh
+
+      - name: Verify script format
+        run: shfmt -d -bn -ci -i 4 wildfire.sh
+
+      # The live tests ran in CI when the commit reached main. The offline
+      # tests need no secrets and use no API quota.
+      - name: Run offline tests
+        run: ./test/bats/bin/bats --filter-tags offline test/test.bats
+
+      - name: Check that the tag matches the script version
+        run: |
+          version="$(./wildfire.sh --version)"
+          version="${version#wildfire.sh }"
+          if [[ $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match script_version $version in wildfire.sh"
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+
+      - name: Extract the release notes from CHANGELOG.md
+        run: |
+          awk -v heading="## $VERSION - " '
+            index($0, "## ") == 1 { if (found) exit; found = index($0, heading) == 1; next }
+            found
+          ' CHANGELOG.md >release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no section for $VERSION"
+            exit 1
+          fi
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+
+      # Pushing the same file again changes nothing, so the package goes first.
+      # If creating the release fails, a re-run of the job can still publish it.
+      - name: Push the package to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          package="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          oras push "$package:$VERSION,latest" \
+            --artifact-type application/vnd.vanhecke.wildfire-client.script \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.description=wildfire.sh, a cli client for the Palo Alto Networks WildFire API. Get it with: oras pull $package:$VERSION" \
+            --annotation "org.opencontainers.image.licenses=MIT" \
+            --annotation "org.opencontainers.image.version=$VERSION" \
+            wildfire.sh:text/x-shellscript
+          oras logout ghcr.io
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" wildfire.sh \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "wildfire.sh $VERSION" \
+            --notes-file release-notes.md

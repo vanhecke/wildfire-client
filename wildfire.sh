@@ -51,6 +51,10 @@ fi
 # Enable errtrace or the error trap handler will not work as expected
 set -o errtrace # Ensure the error trap handler is inherited
 
+# The release version, following semantic versioning. CHANGELOG.md has a section
+# for each version, and the release workflow checks that the tag matches it.
+readonly script_version='1.0.0'
+
 readonly global_api_url='https://wildfire.paloaltonetworks.com/publicapi'
 readonly auth_url='https://auth.apps.paloaltonetworks.com/am/oauth2/access_token'
 
@@ -572,6 +576,7 @@ Commands:
 
 Options:
      -h|--help                  Displays this help
+     -V|--version               Displays the version
      -v|--verbose               Displays verbose output
     -nc|--no-colour             Disables colour output
     -cr|--cron                  Run silently unless we encounter an error
@@ -627,6 +632,10 @@ function parse_params() {
         case $param in
             -h | --help)
                 script_usage
+                exit 0
+                ;;
+            -V | --version)
+                printf 'wildfire.sh %s\n' "$script_version"
                 exit 0
                 ;;
             -v | --verbose)

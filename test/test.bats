@@ -119,6 +119,26 @@ assert_no_files() {
 }
 
 # bats test_tags=offline
+@test "--version and -V print a semantic version" {
+  run wildfire.sh --version
+  assert_success
+  assert_output --regexp '^wildfire\.sh [0-9]+\.[0-9]+\.[0-9]+$'
+  run wildfire.sh -V
+  assert_success
+  assert_output --regexp '^wildfire\.sh [0-9]+\.[0-9]+\.[0-9]+$'
+}
+
+# bats test_tags=offline
+@test "CHANGELOG.md has a section for the script version" {
+  local version
+  version="$(wildfire.sh --version)"
+  version="${version#wildfire.sh }"
+  run grep -c "^## ${version//./\\.} - [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}$" "$BATS_TEST_DIRNAME/../CHANGELOG.md"
+  assert_success
+  assert_output 1
+}
+
+# bats test_tags=offline
 @test "can run our script with a bad argument" {
   run wildfire.sh --bad-argument
   assert_failure
