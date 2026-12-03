@@ -17,11 +17,27 @@ Usage:
 
 Commands:
     get-verdict HASH            Get the verdict for a file hash (md5 or sha256 hexdigest)
-    submit-file FILE_PATH       Submit a file to the WildFire API
+    get-verdict --url URL       Get the verdict for a web page
+    get-verdict --submit-and-wait [--timeout SECONDS] [--password PASSWORD] FILE
+                                Submit FILE unless WildFire knows it, then wait for its
+                                verdict. Gives up after --timeout seconds (default 3600).
+    get-verdicts FILE           Get the verdicts for up to 500 hashes, one per line in FILE
+    submit-file [--password PASSWORD] [--unless-verdict] FILE
+                                Submit a file. --password decrypts an encrypted sample.
+                                --unless-verdict prints the verdict instead of submitting a
+                                file that WildFire already knows.
+    submit-url URL              Submit a file hosted at a URL
+    submit-link URL             Submit a web page
+    submit-links FILE           Submit up to 1000 web pages, one URL per line in FILE
     get-sample HASH             Download the sample file for a hash
-    get-test-file TYPE [PATH]   Download a test file of type pe, macos, apk or elf
+    get-pcap HASH [PLATFORM]    Download the packet capture of a malware sample, optionally
+                                for one analysis platform number, such as 61
     get-report HASH [FORMAT]    Download the report for a hash as xml, pdf (default) or maec
-    submit-url URL              Submit a URL to the WildFire API
+    get-report --url URL        Print the JSON report for a web page
+    get-webartifacts URL [TYPES]
+                                Download the screenshots and files of a web page analysis as
+                                a .tgz. TYPES: screenshot, download_files or both (default).
+    get-test-file TYPE [PATH]   Download a test file of type pe, macos, apk or elf
     get-token                   Print an access token from the service account
 
 Options:
@@ -31,6 +47,11 @@ Options:
     -cr|--cron                  Run silently unless we encounter an error
     -k |--api-key KEY           The WildFire API key. Alternative: WF_API_KEY environment variable.
     -r |--raw                   Provide raw XML output from API.
+       --agent AGENT            API key type: pcc (Prisma Cloud Compute) or prismaaccessapi
+                                (Prisma Access). Alternative: WF_AGENT.
+       --region REGION          Regional cloud: eu, jp, sg, uk, ca, au, de, in, ch, pl, id,
+                                tw, fr, qatar, kr, za, il, sa, it, es or br. Default: global.
+                                Alternative: WF_REGION.
 
 Authentication, the first one set is used:
     -k KEY                      API key (legacy)
@@ -43,15 +64,20 @@ Authentication, the first one set is used:
     To use one access token for several runs:
         export WF_ACCESS_TOKEN="$(./wildfire.sh get-token)"
 
-Exit status of get-verdict:
+Exit status of get-verdict and submit-file --unless-verdict:
     0  Benign
     1  Error (invalid hash, API or network failure)
     3  Malware, grayware, phishing or C2
-    4  No verdict yet (pending, unknown, analysis error)
+    4  No verdict yet (pending, unknown, analysis error, just submitted, timed out)
+
+    get-verdicts exits 3 if any hash is malicious, else 1 if any is invalid, else 4 if
+    any has no verdict yet, else 0. get-report --url and get-webartifacts exit 4 when
+    WildFire has no report or web artifacts for the URL.
 
 Dependencies:
     - bash 3.2+
     - curl
+    - sha256sum, shasum or openssl, for --submit-and-wait and --unless-verdict
 ```
 
 ## Authentication
@@ -74,36 +100,50 @@ export WF_ACCESS_TOKEN="$(./wildfire.sh get-token)"
 
 If the API rejects a token and the service account is set, the script gets a new token and retries the request once. curl reads the client secret, the token and the API key from stdin, so none of them show up in the process list.
 
+`get-verdict --submit-and-wait` can run for longer than a token lasts. With the service account set, the script renews the token as it goes. With only `WF_ACCESS_TOKEN` set, a wait longer than 15 minutes fails with error 401.
+
+Prisma Cloud Compute and Prisma Access API keys also need their type, with `--agent pcc` or `--agent prismaaccessapi`, or in `WF_AGENT`.
+
+## Regional clouds
+
+The script calls the global cloud unless you pick one of the 21 regional clouds with `--region` or `WF_REGION`:
+
+```sh
+./wildfire.sh --region eu get-verdict afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc
+```
+
+URL analysis only runs in the global cloud. The docs warn that URL verdicts and reports from a regional cloud may differ.
+
 ## Features
 
 - Formatted output & raw XML output
-- Single file that needs only bash 3.2+ and curl, so it runs on stock macOS, Linux and Git Bash on Windows
+- Single file that needs only bash 3.2+ and curl, so it runs on stock macOS, Linux and Git Bash on Windows. The two meta commands also need `sha256sum`, `shasum` or `openssl`, which all three ship.
 - Catches every HTTP error code listed in the WildFire API docs
 
 ### WildFire API coverage
 
-The script implements 6 of the 13 resources in the [WildFire API reference](https://docs.paloaltonetworks.com/wildfire/u-v/wildfire-api/about-the-wildfire-api/wildfire-api-resources).
+The script implements 11 of the 13 resources in the [WildFire API reference](https://docs.paloaltonetworks.com/wildfire/u-v/wildfire-api/about-the-wildfire-api/wildfire-api-resources). The other two exist only on a WildFire appliance.
 
 Submitting files and links:
 
 - [x] `submit-file`: `/submit/file`
-  - [ ] `password` parameter, so WildFire can decrypt an encrypted sample before analysis. Only the `maec` report says whether decryption worked.
+  - [x] `--password` decrypts an encrypted sample before analysis. WildFire tries it before its own list of passwords. Only the `maec` report says whether decryption worked, and WildFire gives a sample it cannot decrypt a benign verdict. The password goes on curl's command line, since it protects a sample, not an account.
 - [x] `submit-url`: `/submit/url` submits a file hosted at a URL. Cloud only.
-- [ ] `submit-link`: `/submit/link` submits a website URL
-- [ ] `submit-links`: `/submit/links` submits up to 1000 website URLs from a text file whose first line is `panlnk`
+- [x] `submit-link`: `/submit/link` submits a web page
+- [x] `submit-links`: `/submit/links` submits up to 1000 web pages from a text file, one URL per line. The API needs `panlnk` as the first line, and the script adds it to a copy of the file when it is missing.
 - [ ] `submit-local-verdict-change`: `/submit/local-verdict-change` overrides the verdict of a sample. Appliance only.
 
 Getting verdicts, samples and reports:
 
 - [x] `get-verdict`: `/get/verdict`
-  - [ ] `url` parameter, for the verdict of a web page
-- [ ] `get-verdicts`: `/get/verdicts` returns verdicts for up to 500 hashes in one request, which uses less of the daily query quota than one `get-verdict` per hash
+  - [x] `--url` gets the verdict of a web page
+- [x] `get-verdicts`: `/get/verdicts` returns verdicts for up to 500 hashes in one request, which uses less of the daily query quota than one `get-verdict` per hash
 - [ ] `get-verdicts-changed`: `/get/verdicts/changed` lists samples whose verdict changed since a date, at most 30 days back. Appliance only.
 - [x] `get-sample`: `/get/sample`
-- [ ] `get-pcap`: `/get/pcap` downloads the packet capture of a malware sample, optionally for one analysis `platform`
+- [x] `get-pcap`: `/get/pcap` downloads the packet capture of a malware sample, optionally for one analysis platform. Packet captures exist for 90 days after the analysis.
 - [x] `get-report`: `/get/report`
-  - [ ] `url` parameter, for the JSON report of a web page
-- [ ] `get-webartifacts`: `/get/webartifacts` downloads the screenshots and downloaded files of a URL analysis as a `.tgz`. Cloud only.
+  - [x] `--url` prints the JSON report of a web page
+- [x] `get-webartifacts`: `/get/webartifacts` downloads the screenshots and downloaded files of a URL analysis as a `.tgz`. Cloud only. Not every analysed page has artifacts: for those the API answers 404. For a URL that WildFire never analysed it sends an empty file, which the script deletes before it exits 4.
 - [x] `get-test-file`: `/test/pe`, `/test/macos`, `/test/apk` and `/test/elf`. Cloud only, and needs no credentials.
 
 Cloud only resources do not exist on a WildFire appliance. Appliance only resources need the appliance support listed below.
@@ -112,14 +152,19 @@ Cloud only resources do not exist on a WildFire appliance. Appliance only resour
 
 - [x] API key in the `apikey` form field, from `-k` or `WF_API_KEY`. The docs now call this method legacy and say it will be deprecated.
 - [x] Token-based authentication, the method the docs recommend. The script exchanges a service account for a Bearer token on the first request, replaces it 60 seconds before it expires, and retries once with a new token after a 401. `get-token` prints a token for `WF_ACCESS_TOKEN`.
-- [ ] `agent` form field for Prisma Cloud Compute (`pcc`) and Prisma Access (`prismaaccessapi`) API keys
-- [ ] Regional clouds. The script always calls the global cloud at `https://wildfire.paloaltonetworks.com/publicapi`. The docs list 21 regional ones, such as `https://eu.wildfire.paloaltonetworks.com/publicapi`.
-- [ ] WildFire appliance, at `https://<wf-appliance>/publicapi`
+- [x] `agent` form field for Prisma Cloud Compute (`pcc`) and Prisma Access (`prismaaccessapi`) API keys, from `--agent` or `WF_AGENT`. Untested against such a key: the tests only check that an access token ignores it and that an ordinary API key with it is rejected.
+- [x] Regional clouds, from `--region` or `WF_REGION`. The docs list 21 besides the global one, such as `https://eu.wildfire.paloaltonetworks.com/publicapi`.
+- [ ] WildFire appliance, at `https://<wf-appliance>/publicapi`. An appliance takes only the API keys it generates, and uses a private TLS certificate.
 
 ### Meta commands
 
-- [ ] Submit file unless `get-verdict` already returns result: `submit-file --unless-verdict [file.exe]`
-- [ ] Get a result, if required `submit-file` and poll `get-verdict` until scan is complete: `get-verdict --submit-and-wait [file.exe]`. The docs advise waiting at least 5 minutes after a submission before asking for a verdict or report.
+Both commands hash the file locally with `sha256sum`, `shasum` or `openssl`, and ask for its verdict first. They submit the file only when WildFire has never seen it (verdict -102), as the docs' best practices advise.
+
+- [x] `submit-file --unless-verdict FILE` prints the verdict of a known file and exits with the `get-verdict` status. After a submission it exits 4.
+- [x] `get-verdict --submit-and-wait FILE` submits an unknown file, then polls until the verdict is in and exits with its status.
+  - The first check comes 5 minutes after the submission, as the docs advise. After that it checks every minute until 15 minutes in, then every 5 minutes.
+  - It gives up after an hour, or after `--timeout SECONDS`, and exits 4.
+  - A sample that never finishes costs about 21 of the 1,050 daily queries.
 
 ## Installation
 
@@ -139,7 +184,7 @@ curl.exe -o wildfire.sh https://raw.githubusercontent.com/vanhecke/wildfire-clie
 
 Contributions are welcome! Please open an issue or submit a pull request.
 
-The tests call the live WildFire API. They read credentials from the environment, or from a `.env` file in the repository root when the environment has none:
+The tests call the live WildFire API, for successful calls and for the errors it returns. They read credentials from the environment, or from a `.env` file in the repository root when the environment has none:
 
 ```sh
 git submodule update --init
@@ -152,6 +197,20 @@ EOF
 ```
 
 With a service account, the suite fetches one access token and shares it between the tests. Without one, the tests use `WF_API_KEY`, and the tests written for the service account skip.
+
+A run submits about 16 samples and links and makes about 75 queries, against a daily quota of 150 uploads and 1,050 queries. The slow tests add 3 samples and about 60 queries.
+
+The tests tagged `offline` check argument handling and the script's helpers without calling the WildFire API. On macOS, put `/bin` first in `PATH` to run them on bash 3.2:
+
+```sh
+PATH=/bin:$PATH ./test/bats/bin/bats --filter-tags offline test/test.bats
+```
+
+The slow tests submit new samples and wait for WildFire to analyse them, which takes 15 to 20 minutes. They cover a full `--submit-and-wait`, packet captures, and password decryption, and need `zip`. They skip unless `WF_SLOW_TESTS` is set:
+
+```sh
+WF_SLOW_TESTS=1 ./test/bats/bin/bats --filter-tags slow test/test.bats
+```
 
 ## License
 
