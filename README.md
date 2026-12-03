@@ -155,7 +155,7 @@ With a service account, the suite fetches one access token and shares it between
 
 ## License
 
-This project is licensed under the ISC License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details. Parts of `wildfire.sh` come from [bash-script-template](https://github.com/ralish/bash-script-template), also MIT licensed, copyright Samuel Leslie. The script carries both notices, so a copy of the file on its own stays compliant.
 
 ## Resources
 
