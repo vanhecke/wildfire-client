@@ -2,25 +2,19 @@ setup() {
   load 'test_helper/bats-support/load'
   load 'test_helper/bats-assert/load'
   load 'test_helper/bats-file/load'
-  # get the containing directory of this file
-  DIR="$( cd "$( dirname "$BATS_TEST_FILENAME" )" >/dev/null 2>&1 && pwd )"
-  # add the parent directory to the PATH
-  PATH="$DIR/..:$PATH"
 
-  # Load env file if not already done
-  if [ -z "${WF_API_KEY+x}" ]; then
-    # Add your load or other commands here
-    load "env_vars.sh"
+  PATH="$BATS_TEST_DIRNAME/..:$PATH"
+
+  # Take the API key from the repo's .env file unless the environment has it
+  local env_file="$BATS_TEST_DIRNAME/../.env"
+  if [[ -z ${WF_API_KEY-} && -f $env_file ]]; then
+    set -a
+    source "$env_file"
+    set +a
   fi
-}
 
-teardown() {
-    rm -f afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc.*
-    rm -f ac1f40162a2435537171dbe29feaf3b75ce0d12c86db411259914ad75e689266.*
-    rm -f 19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368.exe.000
-    rm -f sample
-    rm -f sample.apk
-    rm -f wildfire-test-pe-file.exe
+  # Downloads land in a directory that bats removes after each test
+  cd "$BATS_TEST_TMPDIR"
 }
 
 @test "can run our script" {
@@ -34,32 +28,51 @@ teardown() {
   assert_output --partial "Invalid parameter was provided"
 }
 
+@test "no command prints usage and fails" {
+  run wildfire.sh
+  assert_failure 1
+  assert_output --partial "Usage:"
+}
+
 @test "get-verdict with raw output using sha256" {
   run wildfire.sh --raw get-verdict afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc
-  assert_success
+  assert_failure 3
   assert_output --partial "<get-verdict-info>"
 }
 
 @test "get-verdict with raw output using md5" {
   run wildfire.sh --raw get-verdict 0e4e3c2d84a9bc726a50b3c91346fbb1
-  assert_success
+  assert_failure 3
   assert_output --partial "<get-verdict-info>"
 }
 
 @test "get-verdict with parsed output using md5" {
   run wildfire.sh -nc get-verdict 0e4e3c2d84a9bc726a50b3c91346fbb1
+  assert_failure 3
   assert_output --partial "Malware"
 }
 
 @test "get-verdict with parsed output using sha256" {
   run wildfire.sh -nc get-verdict afe6b95ad95bc689c356f34ec8d9094c495e4af57c932ac413b65ef132063acc
+  assert_failure 3
   assert_output --partial "Malware"
+}
+
+@test "get-verdict with unknown hash" {
+  run wildfire.sh -nc get-verdict 0000000000000000000000000000000000000000000000000000000000000000
+  assert_failure 4
+  assert_output --partial "Unknown (-102)"
+}
+
+@test "get-verdict with invalid hash" {
+  run wildfire.sh get-verdict invalidhash
+  assert_failure 1
+  assert_output --partial "Error 421: Invalid Argument"
 }
 
 @test "submit-url with raw output" {
   run wildfire.sh --raw submit-url http://www.pdf995.com/samples/pdf.pdf
   assert_success
-  # Assuming raw output from API contains some XML snippet
   assert_output --partial "<upload-file-info>"
 }
 
@@ -72,7 +85,6 @@ teardown() {
 @test "get-sample with valid hash" {
   run wildfire.sh get-sample 19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368
   assert_success
-  # assert_output --partial "Fetching sample for hash"
   assert_file_exist "19c20b84bd28cc534ea649747488dff45cb53539aaedc936ee2854f93cd6e368.exe.000"
 }
 
@@ -86,10 +98,11 @@ teardown() {
   run wildfire.sh get-sample invalidhash
   assert_failure
   assert_output --partial "Error 421: Invalid Argument"
+  assert_file_not_exist "sample"
 }
 
-@test "get-test-file with valid file type" {
-  run wildfire.sh get-test-file pe
+@test "get-test-file with valid file type and no API key" {
+  run env -u WF_API_KEY wildfire.sh get-test-file pe
   assert_success
   assert_file_exist "wildfire-test-pe-file.exe"
   assert_output --partial "Download successful"
@@ -127,13 +140,21 @@ teardown() {
 }
 
 @test "submit-file with raw output" {
-  run wildfire.sh --raw submit-file wildfire-test-pe-file.exe
+  wildfire.sh get-test-file pe test.exe
+  run wildfire.sh --raw submit-file test.exe
   assert_success
   assert_output --partial "<upload-file-info>"
 }
 
 @test "submit-file with parsed output" {
-  run wildfire.sh -nc submit-file wildfire-test-pe-file.exe
+  wildfire.sh get-test-file pe test.exe
+  run wildfire.sh -nc submit-file test.exe
   assert_success
   assert_output --partial "PE32 executable"
+}
+
+@test "submit-file with missing file" {
+  run wildfire.sh submit-file missing.exe
+  assert_failure 1
+  assert_output --partial "File not found: missing.exe"
 }
